@@ -141,7 +141,7 @@ func csvTextValue(value any) string {
 		if v {
 			return "1"
 		}
-		return ""
+		return "0"
 	case time.Time:
 		return v.Format(time.RFC3339)
 	default:

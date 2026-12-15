@@ -1184,6 +1184,6 @@ func TestConformanceCSVScalarSerialization(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	compareOracle(t, "typed CSV", out.String(), "1,,2026-12-15T11:12:13+01:00,has spaces,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\"\r\n")
+	compareOracle(t, "typed CSV", out.String(), "1,0,2026-12-15T11:12:13+01:00,has spaces,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\"\r\n")
 	compareOracle(t, "date header", toStrings([]any{when}), []string{"2026-12-15 11:12:13"})
 }
