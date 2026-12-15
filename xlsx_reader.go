@@ -208,6 +208,7 @@ func (r *XLSXReader) readWorkbook() error {
 	haveView := false
 	inSheets := false
 	names := make(map[string]bool)
+	seenParts := make(map[string]bool)
 	err = r.walk(workbook, "workbook", func(tok xml.Token, depth int) error {
 		switch el := tok.(type) {
 		case xml.EndElement:
@@ -237,9 +238,14 @@ func (r *XLSXReader) readWorkbook() error {
 				}
 				names[key] = true
 				target, ok := targets[attr(el, "id")]
-				if !ok || target.kind != "worksheet" || r.zip.files[strings.ToLower(target.target)] == nil {
+				targetKey := strings.ToLower(target.target)
+				if !ok || target.kind != "worksheet" || r.zip.files[targetKey] == nil {
 					return fmt.Errorf("%w: invalid worksheet relationship for %q", ErrInvalidArchive, name)
 				}
+				if seenParts[targetKey] {
+					return fmt.Errorf("%w: duplicate worksheet target %q", ErrInvalidArchive, target.target)
+				}
+				seenParts[targetKey] = true
 				state := attr(el, "state")
 				r.sheets = append(r.sheets, &XLSXSheet{reader: r, name: name, part: target.target, index: len(r.sheets) + 1, visible: state != "hidden" && state != "veryHidden"})
 			}

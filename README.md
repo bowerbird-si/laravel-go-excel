@@ -77,7 +77,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-excel/blob/main/docs/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-88 tests · 36 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+89 tests · 36 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

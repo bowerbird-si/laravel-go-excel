@@ -184,7 +184,7 @@ func TestCSVInputLimits(t *testing.T) {
 }
 
 func TestFormulaInjection(t *testing.T) {
-	values := []any{"=1+2", "+CMD", "-CMD", "@CMD", "\tCMD", "\rCMD", "  =SUM(A1)", " -1+2", -42, "hello"}
+	values := []any{"=1+2", "+CMD", "-CMD", "@CMD", "\tCMD", "\rCMD", "  =SUM(A1)", " -1+2", "\ufeff=CMD", -42, "hello"}
 	var out bytes.Buffer
 	if err := New([][]any{values}).WithoutHeaders().ExportToWriter(&out, FormatXLSX); err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestFormulaInjection(t *testing.T) {
 		t.Fatal(sheet)
 	}
 	out.Reset()
-	// Default FastExcel CSV export escapes formula-like strings (including leading whitespace)
+	// Default FastExcel CSV export escapes formula-like strings (including leading whitespace and BOM)
 	// while keeping numeric cells like -42 raw.
 	if err := New([][]any{values}).WithoutHeaders().ExportToWriter(&out, FormatCSV); err != nil {
 		t.Fatal(err)
@@ -215,12 +215,24 @@ func TestFormulaInjection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []string{"'=1+2", "'+CMD", "'-CMD", "'@CMD", "'\tCMD", "'\rCMD", "'  =SUM(A1)", "' -1+2", "-42", "hello"}
+		want := []string{"'=1+2", "'+CMD", "'-CMD", "'@CMD", "'\tCMD", "'\rCMD", "'  =SUM(A1)", "' -1+2", "'\ufeff=CMD", "-42", "hello"}
 		for i, w := range want {
 			if row.Row.Cells[i].Value != w {
 				t.Fatalf("column %d got %#v want %q", i, row.Row.Cells[i].Value, w)
 			}
 		}
+	}
+}
+
+func TestDuplicateWorksheetTarget(t *testing.T) {
+	data := zipFixture([]testPart{
+		{"_rels/.rels", `<Relationships><Relationship Id="root" Type="officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+		{"xl/workbook.xml", `<workbook xmlns:r="r"><sheets><sheet name="One" sheetId="1" r:id="s1"/><sheet name="Two" sheetId="2" r:id="s2"/></sheets></workbook>`},
+		{"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="s1" Type="worksheet" Target="worksheets/data.xml"/><Relationship Id="s2" Type="worksheet" Target="/xl/worksheets/DATA.XML"/></Relationships>`},
+		{"xl/worksheets/data.xml", worksheetFixture("")},
+	})
+	if err := readFixture(data, Limits{}); !errors.Is(err, ErrInvalidArchive) {
+		t.Fatalf("got %v want ErrInvalidArchive", err)
 	}
 }
 

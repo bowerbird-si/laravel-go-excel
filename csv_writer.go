@@ -134,7 +134,9 @@ func formulaPrefix(value string) bool {
 	if strings.ContainsRune("=+-@\t\r", rune(value[0])) {
 		return true
 	}
-	trimmed := strings.TrimLeftFunc(value, unicode.IsSpace)
+	trimmed := strings.TrimLeftFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r)
+	})
 	return trimmed != "" && strings.ContainsRune("=+-@\t\r", rune(trimmed[0]))
 }
 
