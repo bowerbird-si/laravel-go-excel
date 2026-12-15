@@ -36,4 +36,5 @@ test_386_exclude = ["./laravelexcel/..."]  # go.laravel.com v0.3.0 pagination ov
 # TEST_DATABASE_URL = "{postgres_url}"
 
 [ci.skip]
-parity = "Shared PHP parity fixtures are owned by bowerbird-si/laravel-rust-excel and synced in the conformance PR."
+# step = "Why this step doesn't apply, in a sentence."
+# test-386 = "A dependency can't build for 32-bit GOARCH=386."

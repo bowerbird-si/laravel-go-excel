@@ -176,6 +176,34 @@ func (f *FastExcel) ImportLazy(path string) iter.Seq2[Record, error] {
 	return f.importFileLazy(path, path, "", false)
 }
 
+// ImportLazyWithCallback streams transformed rows like FastExcel::importLazy(path, callback).
+// For example, func(row Record) any can return nil or false to skip a row.
+func (f *FastExcel) ImportLazyWithCallback(path string, fn any) iter.Seq2[any, error] {
+	f.init()
+	config := *f
+	return func(yield func(any, error) bool) {
+		cb, err := newRowCallback(fn, config.sheetContext)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		for row, err := range config.lazyRecords(path, path, "", false) {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			value, keep, err := cb.call(row.sheetName, row.values)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if keep && !yield(value, nil) {
+				return
+			}
+		}
+	}
+}
+
 // ImportFileLazyNoFollow streams an uploaded file like FastExcel::importLazy.
 // It opens path without following its final symlink and uses filename and mime only for format detection.
 func (f *FastExcel) ImportFileLazyNoFollow(path, filename, mime string) iter.Seq2[Record, error] {
@@ -183,30 +211,41 @@ func (f *FastExcel) ImportFileLazyNoFollow(path, filename, mime string) iter.Seq
 }
 
 func (f *FastExcel) importFileLazy(path, filename, mime string, noFollow bool) iter.Seq2[Record, error] {
+	records := f.lazyRecords(path, filename, mime, noFollow)
+	return func(yield func(Record, error) bool) {
+		for row, err := range records {
+			if !yield(row.values, err) {
+				return
+			}
+		}
+	}
+}
+
+func (f *FastExcel) lazyRecords(path, filename, mime string, noFollow bool) iter.Seq2[normalizedRecord, error] {
 	f.init()
 	config := *f
-	return func(yield func(Record, error) bool) {
+	return func(yield func(normalizedRecord, error) bool) {
 		if config.transpose {
-			yield(nil, ErrTransposeLazyUnsupported)
+			yield(normalizedRecord{}, ErrTransposeLazyUnsupported)
 			return
 		}
 		if err := config.validateImport(); err != nil {
-			yield(nil, err)
+			yield(normalizedRecord{}, err)
 			return
 		}
 		workbook, err := config.openImportPath(path, filename, mime, noFollow)
 		if err != nil {
-			yield(nil, err)
+			yield(normalizedRecord{}, err)
 			return
 		}
 		defer workbook.close()
 		sheet, err := config.selectSheet(workbook)
 		if err != nil {
-			yield(nil, err)
+			yield(normalizedRecord{}, err)
 			return
 		}
 		for row, err := range config.records(sheet) {
-			if !yield(row.values, err) || err != nil {
+			if !yield(row, err) || err != nil {
 				return
 			}
 		}
@@ -394,8 +433,9 @@ func (p *recordPivot) add(record Record, keys []string) {
 }
 
 type normalizedRecord struct {
-	values Record
-	keys   []string
+	values    Record
+	keys      []string
+	sheetName string
 }
 
 func (f *FastExcel) records(sheet importSheet) iter.Seq2[normalizedRecord, error] {
@@ -442,7 +482,7 @@ func (f *FastExcel) records(sheet importSheet) iter.Seq2[normalizedRecord, error
 				}
 			}
 			count++
-			if !yield(normalizedRecord{record, rowKeys}, nil) || f.rowLimit != nil && count >= *f.rowLimit {
+			if !yield(normalizedRecord{record, rowKeys, sheet.name}, nil) || f.rowLimit != nil && count >= *f.rowLimit {
 				return
 			}
 		}

@@ -221,6 +221,9 @@ func (r *CSVReader) record() (Row, bool, error) {
 				_, _ = r.r.Discard(1)
 			}
 			if size == 0 {
+				if r.opt.ShouldPreserveEmptyRows {
+					return Row{Cells: []Cell{EmptyCell()}}, true, nil
+				}
 				return Row{}, true, nil
 			}
 			return rowWithLastCell(&row, appendCell)

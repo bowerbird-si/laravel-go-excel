@@ -650,6 +650,12 @@ func (w *worksheetRead) decodeCell() (Cell, error) {
 			break
 		}
 		t := ExcelSerialToTime(n, w.reader.date1904)
+		// OpenSpout reads 1900-system dates from 1899-12-30 even before
+		// Excel's fictitious leap day. Keep ExcelSerialToTime's Excel mapping
+		// for callers that work with serials directly.
+		if !w.reader.date1904 && n < 60 && !isElapsedFormat(format) {
+			t = t.AddDate(0, 0, -1)
+		}
 		if w.reader.options.ShouldFormatDates {
 			return StringCell(formatExcelDate(t, n, w.reader.date1904, format)), nil
 		}

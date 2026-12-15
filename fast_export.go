@@ -290,8 +290,12 @@ func (f *FastExcel) exportRows(data any, cb rowCallback, write func(Row) error) 
 			if !f.noHeaders {
 				header := Row{Cells: make([]Cell, len(columns)), Style: f.headerStyle}
 				for i, name := range columns {
-					header.Cells[i] = StringCell(name)
-					header.Cells[i].Style = f.headerColumnStyles[i]
+					if f.transpose {
+						header.Cells[i] = IntCell(int64(i))
+					} else {
+						header.Cells[i] = StringCell(name)
+					}
+					header.Cells[i].Style = inheritStyle(f.headerColumnStyles[i], header.Style)
 				}
 				if err := write(header); err != nil {
 					return count, err
@@ -346,9 +350,10 @@ func (f *FastExcel) exportRow(value any, fields OrderedRow, columns []string, po
 		if !explicit {
 			cell = CellFromValue(f.coerce(name, v), WithDetectFormulas(!f.escapeFormulas))
 		}
-		if cell.Style == nil {
+		if !explicit {
 			cell.Style = f.columnStyles[i]
 		}
+		cell.Style = inheritStyle(cell.Style, result.Style)
 		result.Cells[i] = cell
 	}
 	return result
@@ -594,7 +599,7 @@ func measureRow(widths []float64, row Row, fallback *Style) []float64 {
 		if style == nil {
 			style = fallback
 		}
-		if style != nil && style.WrapText {
+		if (row.Style != nil && row.Style.WrapText) || (style != nil && style.WrapText) {
 			continue
 		}
 		length := cellDisplayLength(cell)
@@ -607,7 +612,8 @@ func measureRow(widths []float64, row Row, fallback *Style) []float64 {
 				factor *= 1.08
 			}
 			if style.FontSize > 0 {
-				factor *= style.FontSize / 11
+				// FastExcel scales point sizes against OpenSpout's 12 pt baseline.
+				factor *= style.FontSize / defaultXLSXFontSize
 			}
 		}
 		widths[i] = max(widths[i], float64(length)*factor+2)
@@ -631,10 +637,6 @@ func cellDisplayLength(cell Cell) int {
 			return 10
 		}
 		return 19
-	case CellFormula:
-		if cell.ComputedValue != nil {
-			return cellDisplayLength(CellFromValue(cell.ComputedValue))
-		}
 	}
 	maxLength := 0
 	text := textValue(cell.Value)

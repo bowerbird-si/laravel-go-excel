@@ -1,6 +1,7 @@
 package excel
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 )
@@ -79,12 +80,43 @@ type Style struct {
 	WrapText bool
 	// ShrinkToFit shrinks text to fit the cell.
 	ShrinkToFit bool
+	// TextRotation sets the OOXML text rotation from 0 to 180, or 255 for stacked text.
+	TextRotation int
 	// NumberFormat is an Excel format code.
 	NumberFormat string
 	// DateFormat is an Excel date format code and takes precedence over NumberFormat.
 	DateFormat string
 	// Border defines the four cell edges.
 	Border Border
+}
+
+// inheritStyle overlays a FastExcel cell style on the row style. Zero values
+// in the cell style leave the corresponding row settings in effect.
+func inheritStyle(cell, row *Style) *Style {
+	if cell == nil || row == nil {
+		return cell
+	}
+	s := *cell
+	s.FontBold = s.FontBold || row.FontBold
+	s.FontItalic = s.FontItalic || row.FontItalic
+	s.FontUnderline = s.FontUnderline || row.FontUnderline
+	s.FontStrike = s.FontStrike || row.FontStrike
+	s.FontName = cmp.Or(s.FontName, row.FontName)
+	s.FontSize = cmp.Or(s.FontSize, row.FontSize)
+	s.FontColor = cmp.Or(s.FontColor, row.FontColor)
+	s.BackgroundColor = cmp.Or(s.BackgroundColor, row.BackgroundColor)
+	s.HorizontalAlignment = cmp.Or(s.HorizontalAlignment, row.HorizontalAlignment)
+	s.VerticalAlignment = cmp.Or(s.VerticalAlignment, row.VerticalAlignment)
+	s.WrapText = s.WrapText || row.WrapText
+	s.ShrinkToFit = s.ShrinkToFit || row.ShrinkToFit
+	s.TextRotation = cmp.Or(s.TextRotation, row.TextRotation)
+	if s.NumberFormat == "" && s.DateFormat == "" {
+		s.NumberFormat, s.DateFormat = row.NumberFormat, row.DateFormat
+	}
+	if s.Border == (Border{}) {
+		s.Border = row.Border
+	}
+	return &s
 }
 
 // Hyperlink is an OpenSpout-style cell link, with a URL or internal location.

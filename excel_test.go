@@ -135,7 +135,8 @@ func TestCSVCustomOptions(t *testing.T) {
 		}
 		rows := collectCSV(t, r)
 		if len(rows) != 3 || rows[0].Row.Cells[1].Value != "a"+string(delim)+"b" || rows[0].Row.Cells[2].Value != "quote«" ||
-			rows[0].Row.Cells[3].Value != "line\r\nline" || rows[0].Row.Cells[4].Value != "  spaced  " || len(rows[1].Row.Cells) != 0 || rows[2].Row.Cells[0].Value != "" {
+			rows[0].Row.Cells[3].Value != "line\r\nline" || rows[0].Row.Cells[4].Value != "  spaced  " ||
+			!reflect.DeepEqual(rows[1].Row.Cells, []Cell{EmptyCell()}) || rows[2].Row.Cells[0].Value != "" {
 			t.Fatalf("%+v", rows)
 		}
 	}
@@ -641,7 +642,7 @@ func TestFastExcelSizingAndColumnTypes(t *testing.T) {
 	}
 	defer r.Close()
 	widths := r.Sheets()[0].ColumnWidths()
-	if !reflect.DeepEqual(widths, []ColumnWidth{{Min: 1, Max: 1, Width: 10.64}, {Min: 2, Max: 2, Width: 4}, {Min: 3, Max: 3, Width: 8}}) {
+	if !reflect.DeepEqual(widths, []ColumnWidth{{Min: 1, Max: 1, Width: 9.92}, {Min: 2, Max: 2, Width: 4}, {Min: 3, Max: 3, Width: 8}}) {
 		t.Fatalf("%#v", widths)
 	}
 	for indexed, err := range r.Sheets()[0].Rows() {

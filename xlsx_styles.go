@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const defaultXLSXFontSize = 12
+
 type styleTable struct {
 	styles []Style
 	ids    map[Style]int
@@ -18,7 +20,9 @@ func (t *styleTable) register(style Style) (int, error) {
 	if id, ok := t.ids[style]; ok {
 		return id, nil
 	}
-	if !validNonnegative(style.FontSize) || !validNumberFormat(style.NumberFormat) || !validNumberFormat(style.DateFormat) || len(t.styles) >= 65535 {
+	rotation := style.TextRotation
+	if !validNonnegative(style.FontSize) || !validNumberFormat(style.NumberFormat) || !validNumberFormat(style.DateFormat) ||
+		(rotation < 0 || rotation > 180) && rotation != 255 || len(t.styles) >= 65535 {
 		return 0, ErrInvalidOption
 	}
 	if t.ids == nil {
@@ -79,7 +83,7 @@ func (t *styleTable) write(x *xmlOutput) error {
 	for i, s := range t.styles {
 		x.printf(`<xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d" xfId="0" applyFont="1" applyFill="1" applyBorder="1"`, formatIDs[i], i+1, i+2, i+1)
 		x.boolAttribute("applyNumberFormat", formatIDs[i] > 0)
-		alignment := s.HorizontalAlignment != "" || s.VerticalAlignment != "" || s.WrapText || s.ShrinkToFit
+		alignment := s.HorizontalAlignment != "" || s.VerticalAlignment != "" || s.WrapText || s.ShrinkToFit || s.TextRotation != 0
 		if !alignment {
 			x.raw("/>")
 			continue
@@ -93,6 +97,9 @@ func (t *styleTable) write(x *xmlOutput) error {
 		}
 		x.boolAttribute("wrapText", s.WrapText)
 		x.boolAttribute("shrinkToFit", s.ShrinkToFit)
+		if s.TextRotation != 0 {
+			x.printf(` textRotation="%d"`, s.TextRotation)
+		}
 		x.raw("/></xf>")
 	}
 	x.raw(`</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`)
@@ -136,7 +143,7 @@ func writeFont(x *xmlOutput, s Style, rich bool) {
 	}
 	size := s.FontSize
 	if size <= 0 {
-		size = 11
+		size = defaultXLSXFontSize
 	}
 	font := s.FontName
 	if font == "" {

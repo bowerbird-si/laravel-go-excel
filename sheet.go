@@ -238,7 +238,7 @@ type IndexedRow struct {
 
 // ValidateSheetName applies Excel's name rules, like OpenSpout Worksheet::setName.
 func ValidateSheetName(name string) error {
-	if !utf8.ValidString(name) || name == "" || utf8.RuneCountInString(name) > 31 ||
+	if !utf8.ValidString(name) || name == "" || strings.EqualFold(name, "History") || utf8.RuneCountInString(name) > 31 ||
 		strings.ContainsAny(name, `\/?:*[]`) || strings.HasPrefix(name, "'") || strings.HasSuffix(name, "'") ||
 		strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return fmt.Errorf("%w: %q", ErrInvalidSheetName, name)

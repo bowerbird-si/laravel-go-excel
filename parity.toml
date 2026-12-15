@@ -5,37 +5,559 @@ schema = 1
 [upstream]
 package = "rap2hpoutre/fast-excel"
 version = "5.18.0"
-commit = "ee6122dc144b63e5e4fd81e9af407f8bb6c7c579"     # the full commit SHA of that release
+commit = "ee6122dc144b63e5e4fd81e9af407f8bb6c7c579"
 license = "MIT"
 url = "https://github.com/rap2hpoutre/fast-excel"
 
-[environment]
-# The normative PHP environment, pinned by digest. Fixtures generated elsewhere are not committed.
-image = "dunglas/frankenphp:1.13.1-php8.4-bookworm@sha256:433c1d21d37e256069cd65fbb475cc0d2f75240e49a20584712bbe155b033814"
-php = "8.4"
-
-[environment.packages]
-"rap2hpoutre/fast-excel" = "v5.18.0"
-
-[regenerate]
-setup = "install-php-extensions @composer >/dev/null"
-command = "conformance/generate.sh"
-outputs = ["conformance/fixtures"]
-
 [fixtures]
-count = 0
-source = "self"
+# The fixtures come from their owner, the Rust port of rap2hpoutre/fast-excel and openspout/openspout.
+# `scripts/kit parity sync` copies them into `path`; ability ids are shared.
+count = 36
+source = "github.com/bowerbird-si/laravel-rust-excel@beeb2d9a08eaae1b01356f3bd0fbe3eef04d102f:conformance/fixtures"
+path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of rap2hpoutre/fast-excel"
-status = "planned"
+id = "fastexcel.construct_and_data"
+upstream = "new FastExcel($data) and FastExcel::data($data)"
+status = "covered"
 core = true
+tests = [
+    "conformance_test.go::TestConformanceExportBasicXLSX",
+    "testdata/conformance/fastexcel-export.json#fe-export-basic-xlsx",
+    "conformance_test.go::TestConformanceExportBasicCSV",
+    "testdata/conformance/fastexcel-export.json#fe-export-basic-csv",
+]
+
+[[ability]]
+id = "fastexcel.sheet_collection"
+upstream = "SheetCollection for positional or named multi-sheet workbooks"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportMultiSheet",
+    "testdata/conformance/fastexcel-export.json#fe-export-multi-sheet",
+]
+
+[[ability]]
+id = "fastexcel.service_provider"
+upstream = "FastExcelServiceProvider registers 'fastexcel' binding in the Laravel container"
+status = "covered"
+core = true
+tests = [
+    "laravelexcel/conformance_test.go::TestAdapterConformanceServiceProvider",
+    "testdata/conformance/fastexcel-import.json#fe-import-csv-and-sniffing",
+]
+
+[[ability]]
+id = "fastexcel.helper"
+upstream = "fastexcel($data = null) global helper function"
+status = "covered"
+core = false
+tests = [
+    "laravelexcel/conformance_test.go::TestAdapterConformanceHelper",
+    "testdata/conformance/fastexcel-import.json#fe-import-basic-xlsx",
+    "testdata/conformance/fastexcel-export.json#fe-export-basic-csv",
+]
+
+[[ability]]
+id = "fastexcel.facade"
+upstream = "Rap2hpoutre\\FastExcel\\Facades\\FastExcel static facade"
+status = "diverged"
+core = false
+reason = "Go resolves a fresh FastExcel through laravelexcel.From(ctx); a global static facade is omitted."
+tests = [
+    "laravelexcel/conformance_test.go::TestAdapterConformanceServiceProvider",
+    "testdata/conformance/fastexcel-import.json#fe-import-csv-and-sniffing",
+]
+
+[[ability]]
+id = "export.xlsx"
+upstream = "FastExcel::export($path, $callback) to .xlsx"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportBasicXLSX",
+    "testdata/conformance/fastexcel-export.json#fe-export-basic-xlsx",
+]
+
+[[ability]]
+id = "export.csv"
+upstream = "FastExcel::export($path, $callback) to .csv"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportBasicCSV",
+    "testdata/conformance/fastexcel-export.json#fe-export-basic-csv",
+]
+
+[[ability]]
+id = "export.ods"
+upstream = "FastExcel::export($path) to .ods"
+status = "diverged"
+core = false
+reason = "The Go writer supports XLSX and CSV. ODS export returns ErrUnsupportedFormat."
+tests = [
+    "conformance_test.go::TestConformanceODSDivergence",
+]
+
+[[ability]]
+id = "export.callback_and_skip"
+upstream = "FastExcel::export($path, $callback) mapping rows and skipping null/false returns"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportCallbackSkip",
+    "testdata/conformance/fastexcel-export.json#fe-export-callback-and-skip",
+]
+
+[[ability]]
+id = "export.streaming_generator"
+upstream = "Streaming export from a Generator or LazyCollection without materializing all rows"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportGeneratorLimit",
+    "testdata/conformance/fastexcel-export.json#fe-export-generator-and-limit",
+]
+
+[[ability]]
+id = "export.multi_sheet"
+upstream = "Multi-sheet XLSX export with SheetCollection, named sheets, empty-sheet placeholder, and CSV rejection"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportMultiSheet",
+    "testdata/conformance/fastexcel-export.json#fe-export-multi-sheet",
+]
+
+[[ability]]
+id = "export.without_headers"
+upstream = "FastExcel::withoutHeaders() omitting the header row on export"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportWithoutHeaders",
+    "testdata/conformance/fastexcel-export.json#fe-export-without-headers",
+]
+
+[[ability]]
+id = "export.transpose"
+upstream = "FastExcel::transpose() pivoting rows and columns on export"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportTranspose",
+    "testdata/conformance/fastexcel-export.json#fe-export-transpose",
+]
+
+[[ability]]
+id = "export.limit_rows"
+upstream = "FastExcel::limitRows(?int $rows) capping exported data rows"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportGeneratorLimit",
+    "testdata/conformance/fastexcel-export.json#fe-export-generator-and-limit",
+]
+
+[[ability]]
+id = "export.hide_columns_prefixed_with"
+upstream = "FastExcel::hideColumnsPrefixedWith(string $prefix = '_') hiding prefixed string keys"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportHiddenColumns",
+    "testdata/conformance/fastexcel-export.json#fe-export-hide-columns",
+]
+
+[[ability]]
+id = "export.string_values"
+upstream = "FastExcel::stringValues(bool $enabled = true) writing numeric scalars as text cells"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportStringValuesColumnFormat",
+    "testdata/conformance/fastexcel-export.json#fe-export-string-values-and-column-format",
+]
+
+[[ability]]
+id = "export.column_format"
+upstream = "FastExcel::setColumnFormat(array $formats) per-column 'string'/'number' overrides"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportStringValuesColumnFormat",
+    "testdata/conformance/fastexcel-export.json#fe-export-string-values-and-column-format",
+]
+
+[[ability]]
+id = "export.escape_formulas"
+upstream = "FastExcel::escapeFormulas(bool $enabled = true) preventing formula injection on export"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportEscapeFormulas",
+    "testdata/conformance/fastexcel-export.json#fe-export-escape-formulas",
+    "security_test.go::TestFormulaInjection",
+]
+
+[[ability]]
+id = "export.escape_formulas_default"
+upstream = "FastExcel defaults escape_formulas to false and writes raw CSV strings"
+status = "diverged"
+core = true
+reason = "Go escapes XLSX and CSV formula-like strings by default. EscapeFormulas(false) opts into raw output."
+tests = [
+    "conformance_test.go::TestConformanceExportEscapeFormulas",
+    "testdata/conformance/fastexcel-export.json#fe-export-escape-formulas",
+    "security_test.go::TestFormulaInjection",
+]
+
+[[ability]]
+id = "export.raw_cells"
+upstream = "Passing pre-built OpenSpout Cell instances with custom types or styles in exported rows"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportStylesRTLOptions",
+    "testdata/conformance/fastexcel-export.json#fe-export-styles-rtl-options",
+]
+
+[[ability]]
+id = "export.styles"
+upstream = "FastExcel::headerStyle(), rowsStyle(), setHeaderColumnStyles(), setColumnStyles()"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportStylesRTLOptions",
+    "testdata/conformance/fastexcel-export.json#fe-export-styles-rtl-options",
+]
+
+[[ability]]
+id = "export.auto_size_columns"
+upstream = "FastExcel::autoSizeColumns(bool $enabled = true, float $maxWidth = 60.0, float $minWidth = 0.0)"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportAutoSizeColumns",
+    "testdata/conformance/fastexcel-export.json#fe-export-auto-size-columns",
+]
+
+[[ability]]
+id = "export.right_to_left"
+upstream = "FastExcel::rightToLeft(bool $value = true) setting RTL SheetView on XLSX sheets"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportStylesRTLOptions",
+    "testdata/conformance/fastexcel-export.json#fe-export-styles-rtl-options",
+]
+
+[[ability]]
+id = "export.configure_csv"
+upstream = "FastExcel::configureCsv($delimiter, $enclosure, $encoding, $bom)"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceExportConfigureCSV",
+    "testdata/conformance/fastexcel-export.json#fe-export-configure-csv",
+]
+
+[[ability]]
+id = "export.configure_options_and_writer"
+upstream = "FastExcel::configureOptionsUsing() and configureWriterUsing()"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceExportStylesRTLOptions",
+    "testdata/conformance/fastexcel-export.json#fe-export-styles-rtl-options",
+]
+
+[[ability]]
+id = "export.download"
+upstream = "FastExcel::download($path, $callback) returning a Laravel StreamedResponse"
+status = "covered"
+core = true
+tests = [
+    "laravelexcel/conformance_test.go::TestAdapterConformanceDownload",
+    "testdata/conformance/fastexcel-import.json#fe-import-basic-xlsx",
+    "testdata/conformance/fastexcel-export.json#fe-export-basic-csv",
+]
+
+[[ability]]
+id = "import.xlsx"
+upstream = "FastExcel::import($path, $callback) reading .xlsx files"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportBasicXLSX",
+    "testdata/conformance/fastexcel-import.json#fe-import-basic-xlsx",
+]
+
+[[ability]]
+id = "import.csv"
+upstream = "FastExcel::import($path, $callback) reading .csv files with custom delimiter, enclosure, and encoding"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportCSVSniffing",
+    "testdata/conformance/fastexcel-import.json#fe-import-csv-and-sniffing",
+]
+
+[[ability]]
+id = "import.ods"
+upstream = "FastExcel::import($path) reading .ods files"
+status = "diverged"
+core = false
+reason = "The Go reader recognizes ODS during format detection and returns ErrUnsupportedFormat."
+tests = [
+    "conformance_test.go::TestConformanceODSDivergence",
+]
+
+[[ability]]
+id = "import.uploaded_file_and_sniffing"
+upstream = "FastExcel::import($uploadedFile) accepting UploadedFile and sniffing format without extension"
+status = "covered"
+core = true
+tests = [
+    "laravelexcel/conformance_test.go::TestAdapterConformanceUploadSniffing",
+    "testdata/conformance/fastexcel-import.json#fe-import-csv-and-sniffing",
+    "conformance_test.go::TestConformanceImportCSVSniffing",
+]
+
+[[ability]]
+id = "import.callback_and_skip"
+upstream = "FastExcel::import($path, $callback) mapping rows and skipping null/false returns"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportCallbackLazy",
+    "testdata/conformance/fastexcel-import.json#fe-import-callback-and-lazy",
+]
+
+[[ability]]
+id = "import.lazy"
+upstream = "FastExcel::importLazy($path, $callback) streaming rows lazily and rejecting transpose()"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportCallbackLazy",
+    "testdata/conformance/fastexcel-import.json#fe-import-callback-and-lazy",
+    "conformance_test.go::TestConformanceImportStartHeaderLimitRows",
+    "testdata/conformance/fastexcel-import.json#fe-import-start-header-limit-rows",
+]
+
+[[ability]]
+id = "import.sheet_selection"
+upstream = "FastExcel::sheet(int|string) selecting a sheet by 1-based index or sheet name"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportSheetsContext",
+    "testdata/conformance/fastexcel-import.json#fe-import-sheets-and-context",
+]
+
+[[ability]]
+id = "import.multi_sheet"
+upstream = "FastExcel::importSheets($path, $callback) with withSheetsNames() and withSheetContext()"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportSheetsContext",
+    "testdata/conformance/fastexcel-import.json#fe-import-sheets-and-context",
+]
+
+[[ability]]
+id = "import.without_headers"
+upstream = "FastExcel::withoutHeaders() returning positional rows"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportWithoutHeaders",
+    "testdata/conformance/fastexcel-import.json#fe-import-without-headers",
+]
+
+[[ability]]
+id = "import.headers_normalization"
+upstream = "Header deduplication, empty header column_N naming, DateTime header formatting, and row padding/truncation"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportHeadersNormalization",
+    "testdata/conformance/fastexcel-import.json#fe-import-headers-normalization",
+    "conformance_test.go::TestConformanceImportLimitOnlyColumns",
+    "testdata/conformance/fastexcel-import.json#fe-import-limit-and-only-columns",
+]
+
+[[ability]]
+id = "import.start_row_and_header_row"
+upstream = "FastExcel::startRow(int) and headerRow(?int) for chunked imports and offset headers"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportStartHeaderLimitRows",
+    "testdata/conformance/fastexcel-import.json#fe-import-start-header-limit-rows",
+]
+
+[[ability]]
+id = "import.limit_rows"
+upstream = "FastExcel::limitRows(?int) capping imported data rows in eager and lazy imports"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceImportStartHeaderLimitRows",
+    "testdata/conformance/fastexcel-import.json#fe-import-start-header-limit-rows",
+]
+
+[[ability]]
+id = "import.limit_columns"
+upstream = "FastExcel::limitColumns(int|string|null) truncating rows by count or Excel column letters"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceImportLimitOnlyColumns",
+    "testdata/conformance/fastexcel-import.json#fe-import-limit-and-only-columns",
+]
+
+[[ability]]
+id = "import.only_columns"
+upstream = "FastExcel::onlyColumns(?array) keeping selected columns in order and rejecting empty/duplicates"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceImportLimitOnlyColumns",
+    "testdata/conformance/fastexcel-import.json#fe-import-limit-and-only-columns",
+]
+
+[[ability]]
+id = "import.transpose"
+upstream = "FastExcel::transpose() pivoting imported rows and columns"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceImportTranspose",
+    "testdata/conformance/fastexcel-import.json#fe-import-transpose",
+]
+
+[[ability]]
+id = "import.configure_reader_deprecated"
+upstream = "FastExcel::configureReaderUsing(?callable) deprecated no-op in upstream v5"
+status = "diverged"
+core = false
+reason = "The deprecated PHP no-op is omitted. ConfigureXLSXReader and ConfigureOptions set active reader options."
+
+[[ability]]
+id = "engine.cell_types"
+upstream = "OpenSpout Cell types (Empty, String, Numeric, Boolean, DateTime, DateInterval, Formula, Error)"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceXLSXCellTypes",
+    "testdata/conformance/openspout-xlsx.json#xlsx-cell-types-basic",
+    "conformance_test.go::TestConformanceXLSXDateIntervals",
+    "testdata/conformance/openspout-xlsx.json#xlsx-date-intervals",
+    "conformance_test.go::TestConformanceXLSXPhoneticErrorISODate",
+    "testdata/conformance/openspout-xlsx.json#xlsx-phonetic-error-isodate",
+]
+
+[[ability]]
+id = "engine.xlsx_dates"
+upstream = "OpenSpout XLSX 1900 and 1904 date systems, DateInterval durations, ISO-8601 dates, and SHOULD_FORMAT_DATES"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceXLSXDates1900",
+    "testdata/conformance/openspout-xlsx.json#xlsx-dates-1900",
+    "conformance_test.go::TestConformanceXLSXDates1904",
+    "testdata/conformance/openspout-xlsx.json#xlsx-dates-1904",
+    "conformance_test.go::TestConformanceXLSXDateIntervals",
+    "testdata/conformance/openspout-xlsx.json#xlsx-date-intervals",
+    "conformance_test.go::TestConformanceXLSXPhoneticErrorISODate",
+    "testdata/conformance/openspout-xlsx.json#xlsx-phonetic-error-isodate",
+]
+
+[[ability]]
+id = "engine.xlsx_shared_and_inline_strings"
+upstream = "OpenSpout XLSX shared strings table, inline strings, SHOULD_USE_INLINE_STRINGS, and skipping phonetic <rPh> runs"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceXLSXSharedStrings",
+    "testdata/conformance/openspout-xlsx.json#xlsx-shared-strings",
+    "conformance_test.go::TestConformanceXLSXPhoneticErrorISODate",
+    "testdata/conformance/openspout-xlsx.json#xlsx-phonetic-error-isodate",
+]
+
+[[ability]]
+id = "engine.xlsx_styles"
+upstream = "OpenSpout Style (font, color, fill, border, alignment, wrap, rotation, shrink, number format) and Color helpers"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceXLSXFullStyles",
+    "testdata/conformance/openspout-xlsx.json#xlsx-styles-full",
+]
+
+[[ability]]
+id = "engine.xlsx_sheets_and_layout"
+upstream = "OpenSpout multi-sheet workbooks, sheet name validation, visibility, column widths/hidden/outline, SheetView, AutoFilter, mergeCells, and workbook Properties"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceXLSXMultiSheet",
+    "testdata/conformance/openspout-xlsx.json#xlsx-multi-sheet",
+    "conformance_test.go::TestConformanceXLSXLayoutMetadata",
+    "testdata/conformance/openspout-xlsx.json#xlsx-layout-and-metadata",
+]
+
+[[ability]]
+id = "engine.xlsx_preserve_empty_rows"
+upstream = "OpenSpout SHOULD_PRESERVE_EMPTY_ROWS on XLSX and CSV readers"
+status = "covered"
+core = false
+tests = [
+    "conformance_test.go::TestConformanceXLSXSparseEmptyRows",
+    "testdata/conformance/openspout-xlsx.json#xlsx-sparse-empty-rows",
+    "conformance_test.go::TestConformanceCSVPreserveEmptyRows",
+    "testdata/conformance/openspout-csv.json#csv-preserve-empty-rows",
+]
+
+[[ability]]
+id = "engine.csv_streaming"
+upstream = "OpenSpout streaming CSV reader and writer (delimiter, enclosure, BOM, EOL, encoding conversion)"
+status = "covered"
+core = true
+tests = [
+    "conformance_test.go::TestConformanceCSVBasicBOMQuoting",
+    "testdata/conformance/openspout-csv.json#csv-basic-bom-quoting",
+    "conformance_test.go::TestConformanceCSVCustomDelimiterEnclosure",
+    "testdata/conformance/openspout-csv.json#csv-custom-delimiter-enclosure",
+    "conformance_test.go::TestConformanceCSVEncodings",
+    "testdata/conformance/openspout-csv.json#csv-encodings",
+    "conformance_test.go::TestConformanceCSVPreserveEmptyRows",
+    "testdata/conformance/openspout-csv.json#csv-preserve-empty-rows",
+]
+
+[[ability]]
+id = "engine.xlsx_encryption"
+upstream = "OpenSpout password-protected XLSX encryption and decryption (ECMA-376 Agile Encryption / CFB)"
+status = "diverged"
+core = false
+reason = "Encrypted workbooks return ErrEncryptedFile. The Go writer has no ECMA-376 Agile Encryption support."
+tests = [
+    "security_test.go::TestEncryptedWorkbook",
+]
+
+[[ability]]
+id = "engine.xlsx_data_validation_and_comments"
+upstream = "OpenSpout XLSX data validation rules, cell comments, and ImageCell"
+status = "diverged"
+core = false
+reason = "The XLSX writer supports cell comments. Data validation rules and embedded images are deferred."
+tests = [
+    "excel_test.go::TestXLSXMetadata",
+]
