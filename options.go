@@ -67,6 +67,8 @@ type XLSXReaderOptions struct {
 // XLSXWriterOptions configures the OpenSpout-style XLSX writer.
 // Start with DefaultXLSXWriterOptions to change an individual setting.
 type XLSXWriterOptions struct {
+	// TempDir is the parent for private scratch files. Empty uses the OS temporary directory.
+	TempDir string
 	// ShouldUseInlineStrings stores strings with their cells.
 	ShouldUseInlineStrings bool
 	// ShouldCreateNewSheetsAutomatically rolls over at the Excel row limit.

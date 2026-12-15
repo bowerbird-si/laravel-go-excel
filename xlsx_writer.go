@@ -95,10 +95,10 @@ func NewXLSXWriter(w io.Writer, options ...XLSXWriterOptions) (*XLSXWriter, erro
 	if len(options) == 1 {
 		opt = options[0]
 	}
-	if opt.CompressionLevel < flate.DefaultCompression || opt.CompressionLevel > flate.BestCompression {
-		return nil, ErrInvalidOption
+	if err := validateXLSXCompression(opt.CompressionLevel); err != nil {
+		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "excel-xlsx-")
+	dir, err := os.MkdirTemp(opt.TempDir, "excel-xlsx-")
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +107,13 @@ func NewXLSXWriter(w io.Writer, options ...XLSXWriterOptions) (*XLSXWriter, erro
 		x.sharedIDs = make(map[string]int)
 	}
 	return x, nil
+}
+
+func validateXLSXCompression(level int) error {
+	if level < flate.DefaultCompression || level > flate.BestCompression {
+		return ErrInvalidOption
+	}
+	return nil
 }
 
 // CreateXLSXFile creates or truncates a file for an OpenSpout-style workbook.
@@ -133,19 +140,9 @@ func (w *XLSXWriter) AddSheet(name string, options ...SheetOptions) (*XLSXWriteS
 	if len(options) > 1 {
 		return nil, w.fail(ErrInvalidOption)
 	}
-	if name == "" {
-		for i := len(w.sheets) + 1; ; i++ {
-			name = fmt.Sprintf("Sheet%d", i)
-			if !w.hasSheetName(name, nil) {
-				break
-			}
-		}
-	}
-	if err := ValidateSheetName(name); err != nil {
+	name, err := w.resolveSheetName(name)
+	if err != nil {
 		return nil, w.fail(err)
-	}
-	if w.hasSheetName(name, nil) {
-		return nil, w.fail(fmt.Errorf("%w: %q", ErrInvalidSheetName, name))
 	}
 	if err := w.finishRows(); err != nil {
 		return nil, w.fail(err)
@@ -163,6 +160,24 @@ func (w *XLSXWriter) AddSheet(name string, options ...SheetOptions) (*XLSXWriteS
 	w.rowXML = &xmlOutput{w: bufio.NewWriterSize(f, 32<<10)}
 	w.sheets = append(w.sheets, sheet)
 	return sheet, nil
+}
+
+func (w *XLSXWriter) resolveSheetName(name string) (string, error) {
+	if name == "" {
+		for i := len(w.sheets) + 1; ; i++ {
+			name = fmt.Sprintf("Sheet%d", i)
+			if !w.hasSheetName(name, nil) {
+				break
+			}
+		}
+	}
+	if err := ValidateSheetName(name); err != nil {
+		return "", err
+	}
+	if w.hasSheetName(name, nil) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidSheetName, name)
+	}
+	return name, nil
 }
 
 func (w *XLSXWriter) sheetDefaults() SheetOptions {

@@ -55,25 +55,137 @@ func (f *FastExcel) ExportToWriter(w io.Writer, format Format) error {
 // ExportToWriterWithCallback transforms each source row before writing it.
 // A callback may return a row, (row, keep), (row, error), or (row, keep, error).
 func (f *FastExcel) ExportToWriterWithCallback(w io.Writer, format Format, fn any) error {
-	f.init()
-	if format != FormatXLSX && format != FormatCSV {
-		return ErrUnsupportedFormat
-	}
-	if w == nil || f.rowLimit != nil && *f.rowLimit < 0 {
+	if w == nil {
 		return ErrInvalidOption
 	}
-	cb, err := newRowCallback(fn, false)
+	plan, err := f.planExport(format, fn)
 	if err != nil {
 		return err
 	}
-	sheets := SheetCollection{{Data: f.data}}
-	if collection, ok := f.data.(SheetCollection); ok {
-		sheets = collection
+	return f.writeExport(w, format, plan)
+}
+
+// PrepareExport validates a FastExcel::export or FastExcel::download operation
+// and returns a writer function. It neither consumes row sources nor runs the
+// callback. For example, an HTTP handler can return an error before streaming.
+// Row, callback, and I/O errors can still surface when the writer runs.
+func (f *FastExcel) PrepareExport(format Format, fn any) (func(io.Writer) error, error) {
+	if f == nil {
+		return nil, ErrInvalidOption
 	}
-	if format == FormatCSV {
-		if len(sheets) > 1 {
-			return ErrMultipleSheetsUnsupported
+	snapshot := *f
+	plan, err := snapshot.planExport(format, fn)
+	if err != nil {
+		return nil, err
+	}
+	if err := snapshot.validateExportOptions(format, plan); err != nil {
+		return nil, err
+	}
+	for _, sheet := range plan.sheets {
+		if err := validateExportSource(sheet.Data, plan.callback); err != nil {
+			return nil, err
 		}
+	}
+	return func(w io.Writer) error {
+		if w == nil {
+			return ErrInvalidOption
+		}
+		return snapshot.writeExport(w, format, plan)
+	}, nil
+}
+
+type exportPlan struct {
+	sheets   SheetCollection
+	callback rowCallback
+	xlsx     XLSXWriterOptions
+}
+
+func (f *FastExcel) planExport(format Format, fn any) (exportPlan, error) {
+	f.init()
+	if format != FormatXLSX && format != FormatCSV {
+		return exportPlan{}, ErrUnsupportedFormat
+	}
+	if f.rowLimit != nil && *f.rowLimit < 0 {
+		return exportPlan{}, ErrInvalidOption
+	}
+	cb, err := newRowCallback(fn, false)
+	if err != nil {
+		return exportPlan{}, err
+	}
+	sheets, ok := f.data.(SheetCollection)
+	if !ok {
+		sheets = SheetCollection{{Data: f.data}}
+	}
+	if format == FormatCSV && len(sheets) > 1 {
+		return exportPlan{}, ErrMultipleSheetsUnsupported
+	}
+	if format == FormatXLSX && f.autoSize && (!validNonnegative(f.minWidth) || !validNonnegative(f.maxWidth) || f.maxWidth <= 0 || f.maxWidth > 255 || f.minWidth > f.maxWidth) {
+		return exportPlan{}, ErrInvalidOption
+	}
+	options := f.options.XLSXWriter
+	if f.rtl != nil {
+		view := options.SheetView
+		if view == nil {
+			view = options.SheetOptions.View
+		}
+		options.SheetView = withRTL(view, *f.rtl)
+	}
+	return exportPlan{sheets: sheets, callback: cb, xlsx: options}, nil
+}
+
+func (f *FastExcel) validateExportOptions(format Format, plan exportPlan) error {
+	if format == FormatCSV {
+		_, err := csvWriterOptions([]CSVWriterOptions{f.options.CSVWriter})
+		return err
+	}
+	if err := validateXLSXCompression(plan.xlsx.CompressionLevel); err != nil {
+		return err
+	}
+	if plan.xlsx.TempDir != "" {
+		info, err := os.Stat(plan.xlsx.TempDir)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%w: XLSX temporary path must be a directory", ErrInvalidOption)
+		}
+	}
+
+	w := &XLSXWriter{opt: plan.xlsx}
+	sheets := plan.sheets
+	if len(sheets) == 0 {
+		sheets = SheetCollection{{}}
+	}
+	for _, sheet := range sheets {
+		name, err := w.resolveSheetName(sheet.Name)
+		if err != nil {
+			return err
+		}
+		opts := overlaySheetOptions(w.sheetDefaults(), f.exportSheetOptions(sheet.Options))
+		w.sheets = append(w.sheets, &XLSXWriteSheet{name: name, options: opts})
+	}
+	active := w.activeSheet()
+	if active < 0 {
+		return fmt.Errorf("%w: workbook requires a visible sheet", ErrInvalidOption)
+	}
+	for i, sheet := range w.sheets {
+		if err := sheet.writeSheet(&xmlOutput{w: io.Discard}, i == active, func(*xmlOutput) error { return nil }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *FastExcel) exportSheetOptions(options SheetOptions) SheetOptions {
+	if f.rtl != nil && options.View != nil {
+		options.View = withRTL(options.View, *f.rtl)
+	}
+	return options
+}
+
+func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) error {
+	sheets, cb := plan.sheets, plan.callback
+	if format == FormatCSV {
 		csv, err := NewCSVWriter(w, f.options.CSVWriter)
 		if err != nil {
 			return err
@@ -86,27 +198,14 @@ func (f *FastExcel) ExportToWriterWithCallback(w io.Writer, format Format, fn an
 		}
 		return csv.Close()
 	}
-	if f.autoSize && (!validNonnegative(f.minWidth) || !validNonnegative(f.maxWidth) || f.maxWidth <= 0 || f.maxWidth > 255 || f.minWidth > f.maxWidth) {
-		return ErrInvalidOption
-	}
-	options := f.options.XLSXWriter
-	if f.rtl != nil {
-		view := options.SheetView
-		if view == nil {
-			view = options.SheetOptions.View
-		}
-		options.SheetView = withRTL(view, *f.rtl)
-	}
+	options := plan.xlsx
 	xlsx, err := NewXLSXWriter(w, options)
 	if err != nil {
 		return err
 	}
 	defer xlsx.cleanup()
 	for _, sheet := range sheets {
-		if f.rtl != nil && sheet.Options.View != nil {
-			sheet.Options.View = withRTL(sheet.Options.View, *f.rtl)
-		}
-		tab, err := xlsx.AddSheet(sheet.Name, sheet.Options)
+		tab, err := xlsx.AddSheet(sheet.Name, f.exportSheetOptions(sheet.Options))
 		if err != nil {
 			return err
 		}
@@ -303,16 +402,51 @@ func sourceRows(source any) iter.Seq2[any, error] {
 	}
 }
 
-func eachIterator(iterator reflect.Value, yield func(any, error) bool) {
+func validateExportSource(source any, cb rowCallback) error {
+	if source == nil {
+		return nil
+	}
+	v := reflect.ValueOf(source)
+	var rowType reflect.Type
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		if v.Len() == 0 {
+			return nil
+		}
+		rowType = v.Type().Elem()
+	case reflect.Func:
+		callback, err := iteratorCallbackType(v)
+		if err != nil {
+			return err
+		}
+		rowType = callback.In(0)
+	default:
+		return fmt.Errorf("%w: unsupported row source %T", ErrInvalidOption, source)
+	}
+	// An interface element can hold a compatible concrete value at runtime.
+	if cb.fn.IsValid() && rowType.Kind() != reflect.Interface && !rowType.AssignableTo(cb.fn.Type().In(0)) {
+		return fmt.Errorf("%w: callback expects %s, got %s", ErrInvalidOption, cb.fn.Type().In(0), rowType)
+	}
+	return nil
+}
+
+func iteratorCallbackType(iterator reflect.Value) (reflect.Type, error) {
 	t := iterator.Type()
 	if iterator.IsNil() || t.IsVariadic() || t.NumIn() != 1 || t.NumOut() != 0 || t.In(0).Kind() != reflect.Func {
-		yield(nil, ErrInvalidOption)
-		return
+		return nil, ErrInvalidOption
 	}
 	callback := t.In(0)
 	if callback.IsVariadic() || callback.NumIn() < 1 || callback.NumIn() > 2 || callback.NumOut() != 1 ||
 		callback.Out(0) != callbackBoolType || callback.NumIn() == 2 && callback.In(1) != callbackErrorType {
-		yield(nil, ErrInvalidOption)
+		return nil, ErrInvalidOption
+	}
+	return callback, nil
+}
+
+func eachIterator(iterator reflect.Value, yield func(any, error) bool) {
+	callback, err := iteratorCallbackType(iterator)
+	if err != nil {
+		yield(nil, err)
 		return
 	}
 	next := reflect.MakeFunc(callback, func(values []reflect.Value) []reflect.Value {

@@ -28,7 +28,15 @@ func (f *FastExcel) openImportPath(path, filename, mime string, noFollow bool) (
 		file.Close()
 		return importWorkbook{}, err
 	}
-	workbook, err := f.openImport(file, info.Size(), DetectFormatReader(file, info.Size(), filename, mime))
+	format := DetectFormatReader(file, info.Size(), filename, mime)
+	if noFollow && format != FormatODS {
+		// Treat ZIP and OLE signatures as binary even when metadata claims CSV.
+		switch detected := DetectFormatReader(file, info.Size(), "", ""); detected {
+		case FormatXLSX, FormatODS:
+			format = detected
+		}
+	}
+	workbook, err := f.openImport(file, info.Size(), format)
 	if err != nil {
 		file.Close()
 		return importWorkbook{}, err
@@ -165,6 +173,16 @@ func (f *FastExcel) collectSheet(sheet importSheet) ([]Record, error) {
 
 // ImportLazy streams records and closes the workbook when iteration stops, like FastExcel::importLazy.
 func (f *FastExcel) ImportLazy(path string) iter.Seq2[Record, error] {
+	return f.importFileLazy(path, path, "", false)
+}
+
+// ImportFileLazyNoFollow streams an uploaded file like FastExcel::importLazy.
+// It opens path without following its final symlink and uses filename and mime only for format detection.
+func (f *FastExcel) ImportFileLazyNoFollow(path, filename, mime string) iter.Seq2[Record, error] {
+	return f.importFileLazy(path, filename, mime, true)
+}
+
+func (f *FastExcel) importFileLazy(path, filename, mime string, noFollow bool) iter.Seq2[Record, error] {
 	f.init()
 	config := *f
 	return func(yield func(Record, error) bool) {
@@ -176,7 +194,7 @@ func (f *FastExcel) ImportLazy(path string) iter.Seq2[Record, error] {
 			yield(nil, err)
 			return
 		}
-		workbook, err := config.openImportPath(path, path, "", false)
+		workbook, err := config.openImportPath(path, filename, mime, noFollow)
 		if err != nil {
 			yield(nil, err)
 			return
@@ -196,12 +214,22 @@ func (f *FastExcel) ImportLazy(path string) iter.Seq2[Record, error] {
 }
 
 // ImportSheets reads all sheets in workbook order, like FastExcel::importSheets.
-func (f *FastExcel) ImportSheets(path string) (result []ImportedSheet[Record], err error) {
+func (f *FastExcel) ImportSheets(path string) ([]ImportedSheet[Record], error) {
+	return f.importFileSheets(path, path, "", false)
+}
+
+// ImportFileSheetsNoFollow imports all sheets of an uploaded file like FastExcel::importSheets.
+// It opens path without following its final symlink and uses filename and mime only for format detection.
+func (f *FastExcel) ImportFileSheetsNoFollow(path, filename, mime string) ([]ImportedSheet[Record], error) {
+	return f.importFileSheets(path, filename, mime, true)
+}
+
+func (f *FastExcel) importFileSheets(path, filename, mime string, noFollow bool) (result []ImportedSheet[Record], err error) {
 	f.init()
 	if err = f.validateImport(); err != nil {
 		return nil, err
 	}
-	workbook, err := f.openImportPath(path, path, "", false)
+	workbook, err := f.openImportPath(path, filename, mime, noFollow)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +250,17 @@ func (f *FastExcel) ImportSheets(path string) (result []ImportedSheet[Record], e
 
 // ImportWithCallback transforms each record, like FastExcel::import(path, callback).
 // For example, func(row Record) any can return nil for side-effect-only processing.
-func (f *FastExcel) ImportWithCallback(path string, fn any) (result []any, err error) {
+func (f *FastExcel) ImportWithCallback(path string, fn any) ([]any, error) {
+	return f.importFileWithCallback(path, path, "", false, fn)
+}
+
+// ImportFileNoFollowWithCallback maps uploaded rows like FastExcel::import(path, callback).
+// It opens path without following its final symlink and uses filename and mime only for format detection.
+func (f *FastExcel) ImportFileNoFollowWithCallback(path, filename, mime string, fn any) ([]any, error) {
+	return f.importFileWithCallback(path, filename, mime, true, fn)
+}
+
+func (f *FastExcel) importFileWithCallback(path, filename, mime string, noFollow bool, fn any) (result []any, err error) {
 	f.init()
 	if err = f.validateImport(); err != nil {
 		return nil, err
@@ -231,7 +269,7 @@ func (f *FastExcel) ImportWithCallback(path string, fn any) (result []any, err e
 	if err != nil {
 		return nil, err
 	}
-	workbook, err := f.openImportPath(path, path, "", false)
+	workbook, err := f.openImportPath(path, filename, mime, noFollow)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +283,17 @@ func (f *FastExcel) ImportWithCallback(path string, fn any) (result []any, err e
 
 // ImportSheetsWithCallback transforms records from every sheet, like FastExcel::importSheets(path, callback).
 // WithSheetContext allows func(sheet string, row Record) any.
-func (f *FastExcel) ImportSheetsWithCallback(path string, fn any) (result []ImportedSheet[any], err error) {
+func (f *FastExcel) ImportSheetsWithCallback(path string, fn any) ([]ImportedSheet[any], error) {
+	return f.importFileSheetsWithCallback(path, path, "", false, fn)
+}
+
+// ImportFileSheetsNoFollowWithCallback maps every uploaded sheet like FastExcel::importSheets(path, callback).
+// It opens path without following its final symlink and uses filename and mime only for format detection.
+func (f *FastExcel) ImportFileSheetsNoFollowWithCallback(path, filename, mime string, fn any) ([]ImportedSheet[any], error) {
+	return f.importFileSheetsWithCallback(path, filename, mime, true, fn)
+}
+
+func (f *FastExcel) importFileSheetsWithCallback(path, filename, mime string, noFollow bool, fn any) (result []ImportedSheet[any], err error) {
 	f.init()
 	if err = f.validateImport(); err != nil {
 		return nil, err
@@ -254,7 +302,7 @@ func (f *FastExcel) ImportSheetsWithCallback(path string, fn any) (result []Impo
 	if err != nil {
 		return nil, err
 	}
-	workbook, err := f.openImportPath(path, path, "", false)
+	workbook, err := f.openImportPath(path, filename, mime, noFollow)
 	if err != nil {
 		return nil, err
 	}

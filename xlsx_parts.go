@@ -170,7 +170,7 @@ func (p Properties) writeCustom(x *xmlOutput) error {
 }
 
 func (s *XLSXWriteSheet) writeParts(z *zip.Writer, index int, active bool) error {
-	if err := writeZipXML(z, fmt.Sprintf("xl/worksheets/sheet%d.xml", index), func(x *xmlOutput) error { return s.writeSheet(x, active) }); err != nil {
+	if err := writeZipXML(z, fmt.Sprintf("xl/worksheets/sheet%d.xml", index), func(x *xmlOutput) error { return s.writeSheet(x, active, s.writeRows) }); err != nil {
 		return err
 	}
 	hasExternal := false
@@ -207,7 +207,7 @@ func (s *XLSXWriteSheet) writeParts(z *zip.Writer, index int, active bool) error
 	return nil
 }
 
-func (s *XLSXWriteSheet) writeSheet(x *xmlOutput, active bool) error {
+func (s *XLSXWriteSheet) writeSheet(x *xmlOutput, active bool, rows func(*xmlOutput) error) error {
 	o := s.options
 	x.printf(`<worksheet xmlns="%s" xmlns:r="%s">`, sheetNS, officeRelNS)
 	if o.SummaryRowsBelowDetail != nil || o.SummaryColumnsRightOfDetail != nil || (o.PageSetup != nil && (o.PageSetup.FitToWidth != nil || o.PageSetup.FitToHeight != nil)) {
@@ -228,14 +228,7 @@ func (s *XLSXWriteSheet) writeSheet(x *xmlOutput, active bool) error {
 		return err
 	}
 	x.raw("<sheetData>")
-	f, err := os.Open(s.path)
-	if err != nil {
-		return err
-	}
-	if x.err == nil {
-		_, x.err = io.Copy(x.w, f)
-	}
-	if err = f.Close(); err != nil {
+	if err := rows(x); err != nil {
 		return err
 	}
 	x.raw("</sheetData>")
@@ -286,6 +279,20 @@ func (s *XLSXWriteSheet) writeSheet(x *xmlOutput, active bool) error {
 		x.raw(`<legacyDrawing r:id="drawing"/>`)
 	}
 	x.raw("</worksheet>")
+	return nil
+}
+
+func (s *XLSXWriteSheet) writeRows(x *xmlOutput) error {
+	f, err := os.Open(s.path)
+	if err != nil {
+		return err
+	}
+	if x.err == nil {
+		_, x.err = io.Copy(x.w, f)
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
 	return nil
 }
 
