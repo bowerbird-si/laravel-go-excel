@@ -6,8 +6,7 @@
 
 Go port of [`rap2hpoutre/fast-excel`](https://github.com/rap2hpoutre/fast-excel) and [`openspout/openspout`](https://github.com/openspout/openspout): streaming XLSX and CSV spreadsheet import and export for Laravel for Go.
 
-It aims to produce the same output as the PHP package on Laravel for Go, and is tested against fixtures
-that PHP itself generates.
+The core package works with Go readers, writers, and iterators and can be used without the Laravel framework.
 
 **Status:** in development, not released yet.
 
@@ -21,19 +20,28 @@ go get github.com/bowerbird-si/laravel-go-excel
 package excel_test
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/bowerbird-si/laravel-go-excel"
 )
 
-// The quick start: the README shows this example, and CI runs it.
 func Example() {
-	fmt.Println(excel.Version != "")
-	// Output: true
+	rows := []excel.OrderedRow{{{Name: "Product", Value: "Notebook"}, {Name: "Count", Value: 3}}}
+	var workbook bytes.Buffer
+	if err := excel.New(rows).ExportToWriter(&workbook, excel.FormatXLSX); err != nil {
+		panic(err)
+	}
+	sheet, err := excel.New().ImportReader(bytes.NewReader(workbook.Bytes()), int64(workbook.Len()), excel.FormatXLSX)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(sheet[0]["Product"], sheet[0]["Count"])
+	// Output: Notebook 3
 }
 ```
 
-The same code is in [`example_test.go`](example_test.go); CI compiles it, and runs it when it has an `// Output:` line.
+The same code runs as a Go example in [`example_test.go`](example_test.go).
 
 ## PHP parity
 
@@ -51,7 +59,9 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 ## Differences from PHP
 
-None yet. Every deliberate difference is listed here, with its reason.
+- XLSX strings beginning with `=` stay as text by default. Call `EscapeFormulas(false)` or use `FormulaCell` to write live formulas.
+- CSV formula escaping is available through `EscapeCSVFormulas()`.
+- ODS is recognized during format detection. ODS reads and writes return `ErrUnsupportedFormat`.
 
 ## Installation and configuration
 
@@ -66,7 +76,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-excel/blob/main/docs/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-2 tests · 0 PHP fixtures (counted by `kit readme`)
+34 tests · 0 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
