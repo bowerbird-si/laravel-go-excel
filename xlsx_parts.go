@@ -282,14 +282,21 @@ func (s *XLSXWriteSheet) writeSheet(x *xmlOutput, active bool, rows func(*xmlOut
 	return nil
 }
 
-func (s *XLSXWriteSheet) writeRows(x *xmlOutput) error {
+func (s *XLSXWriteSheet) writeRows(x *xmlOutput) (err error) {
 	f, err := os.Open(s.path)
 	if err != nil {
 		return err
 	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+	}()
 	if x.err == nil {
 		_, x.err = io.Copy(x.w, f)
 	}
+	closed = true
 	if err = f.Close(); err != nil {
 		return err
 	}

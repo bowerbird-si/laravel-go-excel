@@ -2,6 +2,7 @@ package excel
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -72,7 +73,7 @@ type RowWriter interface {
 type FastExcel struct {
 	data                                           any
 	options                                        Options
-	writerFactory                                  func(*Options, Format) (RowWriter, error)
+	writerFactory                                  func(io.Writer, *Options, Format) (RowWriter, error)
 	initialized                                    bool
 	noHeaders, sheetNames, sheetContext, transpose bool
 	sheet, start, header                           int
@@ -256,8 +257,9 @@ func (f *FastExcel) ConfigureOptions(configure func(*Options)) *FastExcel {
 }
 
 // ConfigureWriter registers a writer factory, like FastExcel::configureWriterUsing.
-// The factory can edit the export options for this operation. Returning nil, nil selects the default writer.
-func (f *FastExcel) ConfigureWriter(fn func(*Options, Format) (RowWriter, error)) *FastExcel {
+// The factory receives the export destination w and can edit the export options for
+// this operation. Returning nil, nil selects the default writer.
+func (f *FastExcel) ConfigureWriter(fn func(w io.Writer, options *Options, format Format) (RowWriter, error)) *FastExcel {
 	f.init()
 	f.writerFactory = fn
 	return f

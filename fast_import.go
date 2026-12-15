@@ -750,13 +750,15 @@ func toStrings(values []any) []string {
 }
 
 func uniqueHeaders(headers []string, original []int, remaining int) ([]string, error) {
-	// Check source bytes before constructing candidate keys or suffix copies.
+	// Check minimum final key bytes before allocating result slices or maps.
+	// Empty headers expand to at least "column_N" (8+ bytes).
 	available := remaining
 	for _, header := range headers {
-		if len(header) > available {
+		minLen := max(len(header), 8)
+		if minLen > available {
 			return nil, ErrLimitExceeded
 		}
-		available -= len(header)
+		available -= minLen
 	}
 	result := make([]string, len(headers))
 	used := make(map[string]bool, len(headers))

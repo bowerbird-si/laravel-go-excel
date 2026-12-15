@@ -33,7 +33,7 @@ Use `ExportWithCallback` or `ExportToWriterWithCallback` to transform or skip ro
 - **Right-to-left and transpose:** `RightToLeft()` sets `rightToLeft="true"` on every XLSX sheet view. `Transpose()` pivots rows and columns (requires buffering the dataset).
 - **CSV options:** `ConfigureCSV(delimiter, enclosure, encoding, bom)` sets delimiter, quote character, import encoding, and export UTF-8 BOM. Use `ConfigureOptions` to adjust `CSVWriter.EOL` (`"\n"` or `"\r\n"`), `XLSXWriter.ShouldUseInlineStrings`, or workbook options.
 
-`ConfigureWriter(fn)` supplies a custom `excel.RowWriter` for exports. The factory receives the active options and selected format. The custom writer owns its destination and FastExcel calls its `Close()`. Return `nil, nil` to use the normal CSV or XLSX writer with the factory’s options.
+`ConfigureWriter(fn)` supplies a custom `excel.RowWriter` for exports. The factory receives the export destination `w`, the active options, and the selected format, and FastExcel calls the writer's `Close()`. Returning an `*excel.XLSXWriter` preserves multi-sheet boundaries and sheet names; returning any other `excel.RowWriter` for more than one sheet returns `excel.ErrMultipleSheetsUnsupported`. Return `nil, nil` to use the normal CSV or XLSX writer with the factory’s options.
 
 ## Importing files, streams, and multiple sheets
 

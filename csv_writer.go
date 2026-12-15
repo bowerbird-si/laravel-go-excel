@@ -143,7 +143,7 @@ func csvTextValue(value any) string {
 		}
 		return "0"
 	case time.Time:
-		return v.Format(time.RFC3339)
+		return v.Format("2006-01-02T15:04:05-07:00")
 	default:
 		return textValue(value)
 	}

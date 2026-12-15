@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"os"
 	"path/filepath"
@@ -1131,27 +1132,84 @@ func TestConformanceODSDivergence(t *testing.T) {
 	}
 }
 
-// TestConformanceConfigureWriterReplacement checks that the factory supplies
-// the only writer to receive rows and that FastExcel closes it.
+// TestConformanceConfigureWriterReplacement checks that ConfigureWriter receives
+// the export destination, preserves multi-sheet boundaries for *XLSXWriter,
+// rejects multi-sheet exports through single-sheet writers, and protects
+// Export(path) from overwriting an existing file if a custom writer ignores w.
 func TestConformanceConfigureWriterReplacement(t *testing.T) {
-	var defaultOutput, customOutput bytes.Buffer
 	c := conformanceExportCase(t, "basic-csv")
-	f := New(orderedInput(t, c)).ConfigureWriter(func(options *Options, format Format) (RowWriter, error) {
+	var called bool
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "custom.csv")
+	f := New(orderedInput(t, c)).ConfigureWriter(func(w io.Writer, options *Options, format Format) (RowWriter, error) {
+		called = true
 		compareOracle(t, "format", format, FormatCSV)
-		return NewCSVWriter(&customOutput, options.CSVWriter)
+		return NewCSVWriter(w, options.CSVWriter)
 	})
-	if err := f.ExportToWriter(&defaultOutput, FormatCSV); err != nil {
+	if _, err := f.Export(csvPath); err != nil {
 		t.Fatal(err)
 	}
-	compareOracle(t, "default writer", defaultOutput.Len(), 0)
-	compareOracle(t, "replacement CSV", customOutput.String(), string(oracleValue[[]byte](t, c, "csv_base64")))
+	if !called {
+		t.Fatal("writer factory was not called")
+	}
+	got, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compareOracle(t, "replacement CSV", string(got), string(oracleValue[[]byte](t, c, "csv_base64")))
+
+	// A custom writer that ignores the supplied destination must not overwrite path with an empty file.
+	sentinelPath := filepath.Join(dir, "existing.csv")
+	if err := os.WriteFile(sentinelPath, []byte("keep-me\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var elsewhere bytes.Buffer
+	err = func() error {
+		_, err := New(orderedInput(t, c)).ConfigureWriter(func(_ io.Writer, options *Options, _ Format) (RowWriter, error) {
+			return NewCSVWriter(&elsewhere, options.CSVWriter)
+		}).Export(sentinelPath)
+		return err
+	}()
+	if !errors.Is(err, ErrInvalidOption) {
+		t.Fatalf("expected ErrInvalidOption when custom writer ignores destination, got %v", err)
+	}
+	preserved, err := os.ReadFile(sentinelPath)
+	if err != nil || string(preserved) != "keep-me\n" {
+		t.Fatalf("existing file overwritten: %q (%v)", preserved, err)
+	}
+
+	// Custom *XLSXWriter preserves multi-sheet boundaries and names.
+	sheets := SheetCollection{
+		{Name: "North", Data: []OrderedRow{{{Name: "City", Value: "Oslo"}}}},
+		{Name: "South", Data: []OrderedRow{{{Name: "City", Value: "Milan"}}}},
+	}
+	xlsxPath := filepath.Join(dir, "multi.xlsx")
+	if _, err := New(sheets).ConfigureWriter(func(w io.Writer, options *Options, format Format) (RowWriter, error) {
+		compareOracle(t, "format", format, FormatXLSX)
+		return NewXLSXWriter(w, options.XLSXWriter)
+	}).Export(xlsxPath); err != nil {
+		t.Fatal(err)
+	}
+	imported, err := New().WithSheetsNames().ImportSheets(xlsxPath)
+	if err != nil || len(imported) != 2 || imported[0].Name != "North" || imported[1].Name != "South" {
+		t.Fatalf("custom XLSXWriter sheets = %+v (%v)", imported, err)
+	}
+
+	// Non-XLSX custom RowWriter rejects multi-sheet exports rather than merging tabs.
+	var discard bytes.Buffer
+	err = New(sheets).ConfigureWriter(func(w io.Writer, options *Options, _ Format) (RowWriter, error) {
+		return NewCSVWriter(w, options.CSVWriter)
+	}).ExportToWriter(&discard, FormatXLSX)
+	if !errors.Is(err, ErrMultipleSheetsUnsupported) {
+		t.Fatalf("expected ErrMultipleSheetsUnsupported, got %v", err)
+	}
 }
 
 // TestConformanceConfigureWriterFallback checks that nil selects the default
 // writer and that the factory's option changes apply to that writer.
 func TestConformanceConfigureWriterFallback(t *testing.T) {
 	f := New([][]any{{"left", "right"}}).WithoutHeaders().
-		ConfigureWriter(func(options *Options, format Format) (RowWriter, error) {
+		ConfigureWriter(func(_ io.Writer, options *Options, format Format) (RowWriter, error) {
 			compareOracle(t, "format", format, FormatCSV)
 			options.CSVWriter.FieldDelimiter = ';'
 			options.CSVWriter.ShouldAddBOM = false
@@ -1169,21 +1227,23 @@ func TestConformanceConfigureWriterFallback(t *testing.T) {
 }
 
 // TestConformanceCSVScalarSerialization checks OpenSpout boolean and date
-// serialization and the package's minimal quoting of CSV fields.
+// serialization (including UTC +00:00 and non-UTC offsets) and the package's
+// minimal quoting of CSV fields.
 func TestConformanceCSVScalarSerialization(t *testing.T) {
 	var out bytes.Buffer
 	w, err := NewCSVWriter(&out, CSVWriterOptions{EOL: "\r\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	when := time.Date(2026, 12, 15, 11, 12, 13, 0, time.FixedZone("CET", 3600))
-	row := RowFromValues([]any{true, false, when, "has spaces", "a,b", `a"b`, "a\nb", "a\rb"})
+	whenUTC := time.Date(2026, 12, 15, 11, 12, 13, 0, time.UTC)
+	whenCET := time.Date(2026, 12, 15, 11, 12, 13, 0, time.FixedZone("CET", 3600))
+	row := RowFromValues([]any{true, false, whenUTC, whenCET, "has spaces", "a,b", `a"b`, "a\nb", "a\rb"})
 	if err := w.WriteRow(row); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	compareOracle(t, "typed CSV", out.String(), "1,0,2026-12-15T11:12:13+01:00,has spaces,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\"\r\n")
-	compareOracle(t, "date header", toStrings([]any{when}), []string{"2026-12-15 11:12:13"})
+	compareOracle(t, "typed CSV", out.String(), "1,0,2026-12-15T11:12:13+00:00,2026-12-15T11:12:13+01:00,has spaces,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\"\r\n")
+	compareOracle(t, "date header", toStrings([]any{whenCET}), []string{"2026-12-15 11:12:13"})
 }

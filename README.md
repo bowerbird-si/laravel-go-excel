@@ -67,7 +67,7 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - UTF-16LE CSV imports treat a final record separator as the end of the last row. PHP's `fgetcsv` can report an extra empty record. Explicit blank records are available when `ShouldPreserveEmptyRows` is enabled.
 - An XLSX formula without a cached `<v>` has a `nil` computed value. PHP can return `0` or `""`. On export, imported XLSX formulas write their cached values by default. Set `XLSXWriterOptions.PreserveImportedFormulas` for trusted workbooks.
 - Trailing empty XLSX cells may be omitted. An XLSX row extends through its last encoded cell, with empty cells inserted for gaps before it. FastExcel fills missing fields under the selected headers with `nil`.
-- `Transpose().Import(path)` returns `[]Record` keyed by stringified row index (`"0"`, `"1"`, …). Use `ImportTransposed(path)` to retain the original header labels as keys in a `map[string][]any`.
+- `Transpose().Import(path)` returns `[]Record` keyed by stringified row index (`"0"`, `"1"`, …). Use `ImportTransposed(path)` to retain normalized header labels as keys in a `map[string][]any`.
 
 ## Installation and configuration
 

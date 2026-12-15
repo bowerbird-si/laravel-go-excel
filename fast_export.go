@@ -20,6 +20,17 @@ import (
 // Export writes FastExcel data to a spreadsheet and returns its absolute path.
 func (f *FastExcel) Export(path string) (string, error) { return f.ExportWithCallback(path, nil) }
 
+type exportByteCounter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *exportByteCounter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
 // ExportWithCallback applies a callback before writing, like FastExcel::export(path, callback).
 // For example, func(row Record) (Record, bool) can transform or skip a row.
 func (f *FastExcel) ExportWithCallback(path string, fn any) (string, error) {
@@ -38,7 +49,12 @@ func (f *FastExcel) ExportWithCallback(path string, fn any) (string, error) {
 	temporary := out.Name()
 	defer os.Remove(temporary)
 	defer out.Close()
-	err = errors.Join(f.ExportToWriterWithCallback(out, format, fn), out.Close())
+	counter := &exportByteCounter{w: out}
+	exportErr := f.ExportToWriterWithCallback(counter, format, fn)
+	if exportErr == nil && f.writerFactory != nil && counter.n == 0 {
+		exportErr = fmt.Errorf("%w: custom writer did not write to the export destination", ErrInvalidOption)
+	}
+	err = errors.Join(exportErr, out.Close())
 	if err != nil {
 		return "", err
 	}
@@ -191,11 +207,14 @@ func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) err
 	options := f.options
 	options.XLSXWriter = plan.xlsx
 	if f.writerFactory != nil {
-		writer, err := f.writerFactory(&options, format)
+		writer, err := f.writerFactory(w, &options, format)
 		if err != nil {
 			return err
 		}
 		if writer != nil {
+			if xlsx, ok := writer.(*XLSXWriter); ok {
+				return f.writeXLSXExport(xlsx, options.XLSXWriter, plan)
+			}
 			return f.writeCustomExport(writer, format, options.XLSXWriter, plan)
 		}
 	}
@@ -216,8 +235,12 @@ func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) err
 	if err != nil {
 		return err
 	}
+	return f.writeXLSXExport(xlsx, options.XLSXWriter, plan)
+}
+
+func (f *FastExcel) writeXLSXExport(xlsx *XLSXWriter, options XLSXWriterOptions, plan exportPlan) error {
 	defer xlsx.cleanup()
-	for _, sheet := range sheets {
+	for _, sheet := range plan.sheets {
 		tab, err := xlsx.AddSheet(sheet.Name, f.exportSheetOptions(sheet.Options))
 		if err != nil {
 			return err
@@ -234,15 +257,15 @@ func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) err
 					tab = current
 					widths = nil
 				}
-				widths = measureRow(widths, row, options.XLSXWriter.FallbackStyle)
+				widths = measureRow(widths, row, options.FallbackStyle)
 			}
 			return nil
 		}
-		count, err := f.exportRows(sheet.Data, cb, write)
+		count, err := f.exportRows(sheet.Data, plan.callback, write)
 		if err != nil {
 			return xlsx.fail(err)
 		}
-		if count == 0 && len(sheets) > 1 {
+		if count == 0 && len(plan.sheets) > 1 {
 			if err = xlsx.WriteRow(RowFromValues([]any{" "})); err != nil {
 				return err
 			}
@@ -265,6 +288,9 @@ func withRTL(source *SheetView, enable bool) *SheetView {
 
 func (f *FastExcel) writeCustomExport(writer RowWriter, format Format, options XLSXWriterOptions, plan exportPlan) (err error) {
 	defer func() { err = errors.Join(err, writer.Close()) }()
+	if len(plan.sheets) > 1 {
+		return ErrMultipleSheetsUnsupported
+	}
 	write := writer.WriteRow
 	if format == FormatXLSX && !options.PreserveImportedFormulas {
 		write = func(row Row) error {
@@ -274,8 +300,8 @@ func (f *FastExcel) writeCustomExport(writer RowWriter, format Format, options X
 			return writer.WriteRow(row)
 		}
 	}
-	for _, sheet := range plan.sheets {
-		if _, err := f.exportRows(sheet.Data, plan.callback, write); err != nil {
+	if len(plan.sheets) > 0 {
+		if _, err := f.exportRows(plan.sheets[0].Data, plan.callback, write); err != nil {
 			return err
 		}
 	}
