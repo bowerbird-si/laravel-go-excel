@@ -58,11 +58,21 @@ const (
 	ColumnNumber ColumnType = "number"
 )
 
+// RowWriter writes export rows and finalizes the output when closed.
+// CSVWriter and XLSXWriter implement it.
+type RowWriter interface {
+	// WriteRow writes one export row.
+	WriteRow(Row) error
+	// Close finalizes the output.
+	Close() error
+}
+
 // FastExcel imports and exports CSV and XLSX, like rap2hpoutre/fast-excel.
 // Use New().HeaderRow(1).StartRow(2) to import with headers.
 type FastExcel struct {
 	data                                           any
 	options                                        Options
+	writerFactory                                  func(*Options, Format) (RowWriter, error)
 	initialized                                    bool
 	noHeaders, sheetNames, sheetContext, transpose bool
 	sheet, start, header                           int
@@ -242,6 +252,14 @@ func (f *FastExcel) ConfigureOptions(configure func(*Options)) *FastExcel {
 	if configure != nil {
 		configure(&f.options)
 	}
+	return f
+}
+
+// ConfigureWriter registers a writer factory, like FastExcel::configureWriterUsing.
+// The factory can edit the export options for this operation. Returning nil, nil selects the default writer.
+func (f *FastExcel) ConfigureWriter(fn func(*Options, Format) (RowWriter, error)) *FastExcel {
+	f.init()
+	f.writerFactory = fn
 	return f
 }
 

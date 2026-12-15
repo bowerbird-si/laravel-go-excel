@@ -274,6 +274,8 @@ status = "covered"
 core = false
 tests = [
     "conformance_test.go::TestConformanceExportStylesRTLOptions",
+    "conformance_test.go::TestConformanceConfigureWriterReplacement",
+    "conformance_test.go::TestConformanceConfigureWriterFallback",
     "testdata/conformance/fastexcel-export.json#fe-export-styles-rtl-options",
 ]
 
@@ -533,6 +535,7 @@ status = "covered"
 core = true
 tests = [
     "conformance_test.go::TestConformanceCSVBasicBOMQuoting",
+    "conformance_test.go::TestConformanceCSVScalarSerialization",
     "testdata/conformance/openspout-csv.json#csv-basic-bom-quoting",
     "conformance_test.go::TestConformanceCSVCustomDelimiterEnclosure",
     "testdata/conformance/openspout-csv.json#csv-custom-delimiter-enclosure",

@@ -24,19 +24,20 @@ const (
 // XLSXWriter streams worksheet rows to temporary files before packaging them,
 // like OpenSpout's XLSX Writer. Close finalizes the ZIP and removes temporary files.
 type XLSXWriter struct {
-	output      io.Writer
-	closer      io.Closer
-	opt         XLSXWriterOptions
-	temp        string
-	rows        *os.File
-	rowXML      *xmlOutput
-	sheets      []*XLSXWriteSheet
-	styles      styleTable
-	shared      []string
-	sharedIDs   map[string]int
-	stringCount int64
-	closed      bool
-	err         error
+	output       io.Writer
+	closer       io.Closer
+	opt          XLSXWriterOptions
+	temp         string
+	rows         *os.File
+	rowXML       *xmlOutput
+	sheets       []*XLSXWriteSheet
+	styles       styleTable
+	shared       []string
+	sharedIDs    map[string]int
+	stringCount  int64
+	scratchBytes int64
+	closed       bool
+	err          error
 }
 
 // XLSXWriteSheet configures an OpenSpout-style output worksheet.
@@ -95,8 +96,11 @@ func NewXLSXWriter(w io.Writer, options ...XLSXWriterOptions) (*XLSXWriter, erro
 	if len(options) == 1 {
 		opt = options[0]
 	}
-	if err := validateXLSXCompression(opt.CompressionLevel); err != nil {
+	if err := validateXLSXWriterOptions(opt); err != nil {
 		return nil, err
+	}
+	if opt.MaxScratchBytes == 0 {
+		opt.MaxScratchBytes = defaultMaxScratchBytes
 	}
 	dir, err := os.MkdirTemp(opt.TempDir, "excel-xlsx-")
 	if err != nil {
@@ -109,8 +113,8 @@ func NewXLSXWriter(w io.Writer, options ...XLSXWriterOptions) (*XLSXWriter, erro
 	return x, nil
 }
 
-func validateXLSXCompression(level int) error {
-	if level < flate.DefaultCompression || level > flate.BestCompression {
+func validateXLSXWriterOptions(opt XLSXWriterOptions) error {
+	if opt.MaxScratchBytes < 0 || opt.CompressionLevel < flate.DefaultCompression || opt.CompressionLevel > flate.BestCompression {
 		return ErrInvalidOption
 	}
 	return nil
@@ -157,7 +161,7 @@ func (w *XLSXWriter) AddSheet(name string, options ...SheetOptions) (*XLSXWriteS
 		sheet.options = overlaySheetOptions(sheet.options, options[0])
 	}
 	w.rows = f
-	w.rowXML = &xmlOutput{w: bufio.NewWriterSize(f, 32<<10)}
+	w.rowXML = &xmlOutput{w: &scratchWriter{owner: w, buffer: bufio.NewWriterSize(f, 32<<10)}}
 	w.sheets = append(w.sheets, sheet)
 	return sheet, nil
 }
@@ -331,6 +335,9 @@ func (w *XLSXWriter) WriteRow(row Row) error {
 	}
 	x.raw(">")
 	for col, cell := range row.Cells {
+		if !w.opt.PreserveImportedFormulas {
+			cell = cell.withoutImportedFormula()
+		}
 		if cell.Kind == CellEmpty && cell.Style == nil && cell.Comment == nil && cell.Hyperlink == nil && style == nil {
 			continue
 		}
@@ -498,11 +505,38 @@ func (w *XLSXWriter) openError() error {
 	return nil
 }
 
+type scratchWriter struct {
+	owner  *XLSXWriter
+	buffer *bufio.Writer
+}
+
+func (s *scratchWriter) charge(n int) error {
+	if int64(n) > s.owner.opt.MaxScratchBytes-s.owner.scratchBytes {
+		return ErrLimitExceeded
+	}
+	s.owner.scratchBytes += int64(n)
+	return nil
+}
+
+func (s *scratchWriter) Write(p []byte) (int, error) {
+	if err := s.charge(len(p)); err != nil {
+		return 0, err
+	}
+	return s.buffer.Write(p)
+}
+
+func (s *scratchWriter) WriteString(p string) (int, error) {
+	if err := s.charge(len(p)); err != nil {
+		return 0, err
+	}
+	return s.buffer.WriteString(p)
+}
+
 func (w *XLSXWriter) finishRows() error {
 	if w.rows == nil {
 		return nil
 	}
-	err := errors.Join(w.rowXML.err, w.rowXML.w.(*bufio.Writer).Flush(), w.rows.Close())
+	err := errors.Join(w.rowXML.err, w.rowXML.w.(*scratchWriter).buffer.Flush(), w.rows.Close())
 	w.rows = nil
 	w.rowXML = nil
 	return err
@@ -532,13 +566,14 @@ func (w *XLSXWriter) fail(err error) error {
 }
 
 // Close finalizes the XLSX archive and removes temporary files, like OpenSpout Writer::close.
-func (w *XLSXWriter) Close() error {
+func (w *XLSXWriter) Close() (err error) {
 	if w == nil || w.output == nil {
 		return nil
 	}
 	if w.closed {
 		return w.err
 	}
+	defer func() { w.err = errors.Join(err, w.cleanup()); err = w.err }()
 	if _, err := w.CurrentSheet(); err != nil {
 		return err
 	}
@@ -548,9 +583,7 @@ func (w *XLSXWriter) Close() error {
 	w.closed = true
 	z := zip.NewWriter(w.output)
 	z.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) { return flate.NewWriter(out, w.opt.CompressionLevel) })
-	err := w.writePackage(z)
-	w.err = errors.Join(err, z.Close(), w.cleanup())
-	return w.err
+	return errors.Join(w.writePackage(z), z.Close())
 }
 
 func writeZipXML(z *zip.Writer, name string, write func(*xmlOutput) error) error {

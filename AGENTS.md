@@ -1,6 +1,6 @@
 # laravel-go-excel
 
-TODO: one sentence on what laravel-go-excel does.
+Imports and exports CSV and XLSX files in Go, with an adapter for Laravel for Go.
 
 This package follows the bowerbird-si [package standards](https://github.com/bowerbird-si/package-kit/blob/8d1719ee1612d41561656d1bdb8b1aab4ecc51ed/STANDARDS.md)
 at the kit commit pinned in `kit.toml`. The skills in `.agents/skills/` teach the workflows; read the

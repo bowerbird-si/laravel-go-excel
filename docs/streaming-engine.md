@@ -26,16 +26,15 @@ row := excel.Row{
 
 ## Streaming XLSX writer
 
-`NewXLSXWriter(w, opts)` and `CreateXLSXFile(path, opts)` stream worksheet `<row>` XML into private `0600` temporary files and assemble the ZIP archive on `Close()`, keeping memory flat on large exports.
+`NewXLSXWriter(w, opts)` and `CreateXLSXFile(path, opts)` stream worksheet `<row>` XML into private `0600` temporary files and assemble the ZIP archive on `Close()`. `MaxScratchBytes` bounds worksheet scratch files across all sheets.
 
 Start from `excel.DefaultXLSXWriterOptions()` to preserve defaults (`ShouldUseInlineStrings: true`, `ShouldCreateNewSheetsAutomatically: true`, `CompressionLevel: flate.DefaultCompression`).
 
-- **Strings storage:** `ShouldUseInlineStrings: true` writes `<c t="inlineStr">`. Set `ShouldUseInlineStrings: false` to emit `xl/sharedStrings.xml` (recommended when targeting Apple Numbers or iOS previewers).
+- **Strings storage:** `ShouldUseInlineStrings: true` writes `<c t="inlineStr">`. Set `ShouldUseInlineStrings: false` to emit `xl/sharedStrings.xml` (recommended when targeting Apple Numbers or iOS previewers). Shared-string mode retains distinct strings in memory until `Close()`.
 - **Workbook metadata and layout:** configure `Properties` (title, creator, subject, custom properties), `FallbackStyle`, `Date1904`, `PageSetup`, `PageMargin`, `HeaderFooter`, `WorkbookProtection`, and `SheetProtection`.
 - **Per-sheet features:** call `AddSheet(name, sheetOpts)` or methods on the active `*excel.XLSXWriteSheet`:
   - `SetName` (validates <= 31 characters, unique case-insensitively, no `\ / ? * : [ ]`, no leading/trailing `'`, and not `"History"`).
-  - `SetSheetView` (freeze rows/columns, `RightToLeft`, zoom scale, gridlines, headers, zero values).
-  - `SetAutoFilter(excel.AutoFilter{...})` (0-based columns, 1-based rows).
+  - Set `View` and `AutoFilter` in the `excel.SheetOptions` passed to `AddSheet`. For an existing sheet, use the `sheet.Configure(func(o *excel.SheetOptions) { ... })` callback to set those fields. Views support freeze rows and columns, `RightToLeft`, zoom, gridlines, headers, and zero values. Filters use zero-based columns and one-based rows.
   - `MergeCells` via `XLSXWriterOptions.MergeCells` or `SheetOptions.MergeCells`.
   - Column widths, hidden, collapsed, and outline levels (`0..7`), plus `SummaryRowsBelowDetail` and `SummaryColumnsRightOfDetail`.
 - **Styles, borders, hyperlinks, and comments:** attach `*excel.Style` (fonts, colors, fills, borders, horizontal/vertical alignment, text wrap, text rotation, shrink-to-fit, Excel number/date formats), `*excel.Hyperlink` (`HyperlinkToURL`, `HyperlinkToCell`, `HyperlinkToSheet` with `WithTooltip`), and `*excel.Comment` (`TextRun` spans) to individual cells.

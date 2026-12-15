@@ -2,6 +2,8 @@ package excel
 
 import "compress/flate"
 
+const defaultMaxScratchBytes = 512 << 20
+
 // Format identifies the spreadsheet format selected by OpenSpout and FastExcel.
 type Format uint8
 
@@ -69,6 +71,11 @@ type XLSXReaderOptions struct {
 type XLSXWriterOptions struct {
 	// TempDir is the parent for private scratch files. Empty uses the OS temporary directory.
 	TempDir string
+	// MaxScratchBytes bounds serialized worksheet bytes on disk across all sheets.
+	// Zero uses the default of 512 MiB.
+	MaxScratchBytes int64
+	// PreserveImportedFormulas writes formulas read from XLSX instead of their cached values.
+	PreserveImportedFormulas bool
 	// ShouldUseInlineStrings stores strings with their cells.
 	ShouldUseInlineStrings bool
 	// ShouldCreateNewSheetsAutomatically rolls over at the Excel row limit.
@@ -115,7 +122,7 @@ type XLSXWriterOptions struct {
 
 // DefaultXLSXWriterOptions returns inline strings, automatic rollover, and default DEFLATE compression.
 func DefaultXLSXWriterOptions() XLSXWriterOptions {
-	return XLSXWriterOptions{ShouldUseInlineStrings: true, ShouldCreateNewSheetsAutomatically: true, CompressionLevel: flate.DefaultCompression}
+	return XLSXWriterOptions{ShouldUseInlineStrings: true, ShouldCreateNewSheetsAutomatically: true, CompressionLevel: flate.DefaultCompression, MaxScratchBytes: defaultMaxScratchBytes}
 }
 
 // Options groups the reader and writer settings used by FastExcel::configureOptions.

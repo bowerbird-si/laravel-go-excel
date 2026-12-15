@@ -82,6 +82,7 @@ chunk, err := excel.New().
 | `limitColumns('H')` / `onlyColumns(['A', 3])` | `fx.LimitColumns("H")` / `fx.OnlyColumns("A", 3)` |
 | `transpose()` | `fx.Transpose()` (`ImportTransposed` for transposed import) |
 | `configureCsv($delim, $enc, $charset, $bom)` | `fx.ConfigureCSV(delim, enc, charset, bom)` |
+| `configureWriterUsing($cb)` | `fx.ConfigureWriter(fn)` |
 | `configureOptionsUsing($cb)` | `fx.ConfigureOptions(fn)` / `ConfigureXLSXReader` / `ConfigureXLSXWriter` |
 | `headerStyle` / `rowsStyle` | `fx.HeaderStyle(s)` / `fx.RowsStyle(s)` |
 | `setHeaderColumnStyles` / `setColumnStyles` | `fx.HeaderColumnStyles(m)` / `fx.ColumnStyles(m)` |
@@ -102,6 +103,14 @@ Every `diverged` ability recorded in [`parity.toml`](../parity.toml):
 4. **`import.configure_reader_deprecated`:** PHP's deprecated `configureReaderUsing()` no-op is omitted. Use `ConfigureXLSXReader` or `ConfigureOptions` instead.
 5. **`engine.xlsx_encryption`:** Password-encrypted OOXML/CFB workbooks are detected and return `excel.ErrEncryptedFile`. Encryption and decryption are deferred to a future release.
 6. **`engine.xlsx_data_validation_and_comments`:** XLSX cell comments are supported on write (`excel.Comment` / `excel.TextRun`); XLSX data validation rules and embedded images (`ImageCell`) are deferred to a future release.
+
+### CSV and XLSX normalization
+
+- CSV uses RFC 4180 minimal quoting. Fields containing the delimiter, enclosure, CR, or LF are quoted. A single empty field is quoted to distinguish it from a blank row. Spaces alone leave a field unquoted, whereas PHP's `fputcsv` quotes fields with spaces.
+- UTF-16LE CSV imports treat a final record separator as the end of the last row. PHP's `fgetcsv` can report an extra empty record. Explicit blank records are available when `ShouldPreserveEmptyRows` is enabled.
+- An XLSX formula without a cached `<v>` has a `nil` computed value. PHP can return `0` or `""`. On export, imported XLSX formulas write their cached values by default. Set `XLSXWriterOptions.PreserveImportedFormulas` for trusted workbooks.
+- Trailing empty XLSX cells may be omitted. An XLSX row extends through its last encoded cell, with empty cells inserted for gaps before it. FastExcel fills missing fields under the selected headers with `nil`.
+- `Transpose().Import(path)` returns `[]Record` keyed by stringified row index (`"0"`, `"1"`, …). Use `ImportTransposed(path)` to retain the original header labels as keys in a `map[string][]any`.
 
 ## Migration traps
 

@@ -63,6 +63,11 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - PHP's deprecated `configureReaderUsing()` no-op is omitted. Use `ConfigureXLSXReader` or `ConfigureOptions` to set active reader options.
 - XLSX encryption is unsupported. Opening an encrypted workbook returns `ErrEncryptedFile`.
 - XLSX export supports cell comments. Data validation rules and embedded images are deferred.
+- CSV uses RFC 4180 minimal quoting. Fields containing the delimiter, enclosure, CR, or LF are quoted. A single empty field is quoted to distinguish it from a blank row. Spaces alone leave a field unquoted, whereas PHP's `fputcsv` quotes fields with spaces.
+- UTF-16LE CSV imports treat a final record separator as the end of the last row. PHP's `fgetcsv` can report an extra empty record. Explicit blank records are available when `ShouldPreserveEmptyRows` is enabled.
+- An XLSX formula without a cached `<v>` has a `nil` computed value. PHP can return `0` or `""`. On export, imported XLSX formulas write their cached values by default. Set `XLSXWriterOptions.PreserveImportedFormulas` for trusted workbooks.
+- Trailing empty XLSX cells may be omitted. An XLSX row extends through its last encoded cell, with empty cells inserted for gaps before it. FastExcel fills missing fields under the selected headers with `nil`.
+- `Transpose().Import(path)` returns `[]Record` keyed by stringified row index (`"0"`, `"1"`, …). Use `ImportTransposed(path)` to retain the original header labels as keys in a `map[string][]any`.
 
 ## Installation and configuration
 
@@ -77,7 +82,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-go-excel/blob/main/docs/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-89 tests · 36 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+105 tests · 36 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

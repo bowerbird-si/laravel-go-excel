@@ -34,6 +34,10 @@ type Config struct {
 	UseInlineStrings bool
 	// TempDir sets the parent directory for XLSX writer scratch files.
 	TempDir string
+	// MaxScratchBytes bounds the serialized worksheet data stored in scratch files.
+	MaxScratchBytes int64
+	// PreserveImportedFormulas allows XLSX exports to write formulas from imported cells.
+	PreserveImportedFormulas bool
 }
 
 // DefaultConfig returns FastExcel defaults with formula escaping enabled.
@@ -49,6 +53,7 @@ func DefaultConfig() Config {
 		CSVAddBOM:        writer.ShouldAddBOM,
 		CSVEOL:           writer.EOL,
 		UseInlineStrings: excel.DefaultXLSXWriterOptions().ShouldUseInlineStrings,
+		MaxScratchBytes:  excel.DefaultXLSXWriterOptions().MaxScratchBytes,
 	}
 }
 
@@ -69,6 +74,9 @@ func (c Config) Validate() error {
 	}
 	if c.CSVEOL != "\n" && c.CSVEOL != "\r\n" {
 		return fmt.Errorf("%w: CSV EOL must be LF or CRLF", excel.ErrInvalidOption)
+	}
+	if c.MaxScratchBytes < 0 {
+		return fmt.Errorf("%w: MaxScratchBytes", excel.ErrInvalidOption)
 	}
 	if c.TempDir != "" {
 		info, err := os.Stat(c.TempDir)
@@ -92,6 +100,8 @@ func (c Config) NewFastExcel(data ...any) *excel.FastExcel {
 			o.CSVWriter.EOL = c.CSVEOL
 			o.XLSXWriter.ShouldUseInlineStrings = c.UseInlineStrings
 			o.XLSXWriter.TempDir = c.TempDir
+			o.XLSXWriter.MaxScratchBytes = c.MaxScratchBytes
+			o.XLSXWriter.PreserveImportedFormulas = c.PreserveImportedFormulas
 		})
 	if c.EscapeCSVFormulas != nil {
 		fx.EscapeCSVFormulas(*c.EscapeCSVFormulas)
@@ -120,6 +130,8 @@ func (c *Config) readFrom(env *config.Env) {
 	c.CSVEOL = env.Value("EXCEL_CSV_EOL", c.CSVEOL, parseCSVEOL)
 	c.UseInlineStrings = env.Bool("EXCEL_INLINE_STRINGS", c.UseInlineStrings)
 	c.TempDir = env.String("EXCEL_TEMP_DIR", c.TempDir)
+	c.MaxScratchBytes = env.Value("EXCEL_MAX_SCRATCH_BYTES", c.MaxScratchBytes, parseLimitBytes)
+	c.PreserveImportedFormulas = env.Bool("EXCEL_PRESERVE_IMPORTED_FORMULAS", c.PreserveImportedFormulas)
 
 	l := &c.Limits
 	l.MaxArchiveBytes = env.Value("EXCEL_MAX_ARCHIVE_BYTES", l.MaxArchiveBytes, parseLimitBytes)
@@ -128,6 +140,9 @@ func (c *Config) readFrom(env *config.Env) {
 	l.MaxTotalUncompressedBytes = env.Value("EXCEL_MAX_TOTAL_UNCOMPRESSED_BYTES", l.MaxTotalUncompressedBytes, parseLimitBytes)
 	l.MaxCompressionRatio = env.Value("EXCEL_MAX_COMPRESSION_RATIO", l.MaxCompressionRatio, parseRatio)
 	l.RatioCheckFloorBytes = env.Value("EXCEL_RATIO_CHECK_FLOOR_BYTES", l.RatioCheckFloorBytes, parseLimitBytes)
+	l.MaxCells = env.Int("EXCEL_MAX_CELLS", l.MaxCells)
+	l.MaxHeaderBytes = env.Int("EXCEL_MAX_HEADER_BYTES", l.MaxHeaderBytes)
+	l.MaxMaterializedBytes = env.Value("EXCEL_MAX_MATERIALIZED_BYTES", l.MaxMaterializedBytes, parseLimitBytes)
 	l.MaxRows = env.Int("EXCEL_MAX_ROWS", l.MaxRows)
 	l.MaxColumns = env.Int("EXCEL_MAX_COLUMNS", l.MaxColumns)
 	l.MaxSheets = env.Int("EXCEL_MAX_SHEETS", l.MaxSheets)

@@ -2,7 +2,9 @@ package excel
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
+	"cmp"
 	"compress/flate"
 	"encoding/binary"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"hash/crc32"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -74,7 +77,8 @@ func indexZip(r io.ReaderAt, size int64, limits Limits) (*guardedZip, error) {
 	if n, _ := r.ReadAt(signature[:], 0); n == len(signature) && bytes.Equal(signature[:], oleSignature) {
 		return nil, ErrEncryptedFile
 	}
-	if err := checkZipDirectory(r, size, limits.MaxZipEntries); err != nil {
+	directory, err := checkZipDirectory(r, size, limits.MaxZipEntries)
+	if err != nil {
 		return nil, err
 	}
 	zr, err := zip.NewReader(r, size)
@@ -82,6 +86,8 @@ func indexZip(r io.ReaderAt, size int64, limits Limits) (*guardedZip, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArchive, err)
 	}
 	z := &guardedZip{files: make(map[string]*zip.File, len(zr.File)), limits: limits, sizes: make(map[string]int64)}
+	type extent struct{ start, end uint64 }
+	extents := make([]extent, 0, len(zr.File))
 	for _, f := range zr.File {
 		name, err := archivePath(f.Name)
 		if err != nil {
@@ -94,84 +100,130 @@ func indexZip(r io.ReaderAt, size int64, limits Limits) (*guardedZip, error) {
 		if f.Flags&1 != 0 {
 			return nil, ErrEncryptedFile
 		}
+		offset, err := f.DataOffset()
+		if err != nil || offset < 0 || uint64(offset) > directory || f.CompressedSize64 > directory-uint64(offset) {
+			return nil, fmt.Errorf("%w: compressed extent for %q", ErrInvalidArchive, name)
+		}
+		if f.Method == zip.Store && f.CompressedSize64 != f.UncompressedSize64 {
+			return nil, fmt.Errorf("%w: stored size mismatch for %q", ErrInvalidArchive, name)
+		}
+		extents = append(extents, extent{uint64(offset), uint64(offset) + f.CompressedSize64})
 		z.files[key] = f
+	}
+	slices.SortFunc(extents, func(a, b extent) int {
+		if result := cmp.Compare(a.start, b.start); result != 0 {
+			return result
+		}
+		return cmp.Compare(a.end, b.end)
+	})
+	for i := 1; i < len(extents); i++ {
+		if extents[i-1].end > extents[i].start {
+			return nil, fmt.Errorf("%w: overlapping compressed extents", ErrInvalidArchive)
+		}
 	}
 	return z, nil
 }
 
 // Scan central directory records before archive/zip allocates a File for each one.
 // The end record count alone cannot bound allocations for dishonest archives.
-func checkZipDirectory(r io.ReaderAt, size int64, maxEntries int) error {
+func checkZipDirectory(r io.ReaderAt, size int64, maxEntries int) (uint64, error) {
 	if size < zipEndSize {
-		return ErrInvalidArchive
+		return 0, ErrInvalidArchive
 	}
 	tail := make([]byte, int(min(size, zipEndSize+65535)))
 	if _, err := r.ReadAt(tail, size-int64(len(tail))); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidArchive, err)
+		return 0, fmt.Errorf("%w: %w", ErrInvalidArchive, err)
 	}
-	end := len(tail) - zipEndSize
-	for ; end >= 0; end-- {
-		if bytes.Equal(tail[end:end+4], []byte("PK\x05\x06")) && end+zipEndSize+int(binary.LittleEndian.Uint16(tail[end+20:])) == len(tail) {
-			break
-		}
-	}
-	if end < 0 {
-		return ErrInvalidArchive
+	sig := []byte("PK\x05\x06")
+	end := bytes.Index(tail, sig)
+	if end < 0 || len(tail)-end < zipEndSize || bytes.Contains(tail[end+len(sig):], sig) ||
+		end+zipEndSize+int(binary.LittleEndian.Uint16(tail[end+20:])) != len(tail) {
+		return 0, ErrInvalidArchive
 	}
 	eocd := tail[end:]
 	order := binary.LittleEndian
 	if order.Uint16(eocd[4:]) != 0 || order.Uint16(eocd[6:]) != 0 || order.Uint16(eocd[8:]) != order.Uint16(eocd[10:]) {
-		return ErrInvalidArchive
+		return 0, ErrInvalidArchive
 	}
 	count, length, offset := uint64(order.Uint16(eocd[10:])), uint64(order.Uint32(eocd[12:])), uint64(order.Uint32(eocd[16:]))
 	stop := uint64(size - int64(len(tail)-end))
-	if count == 65535 || length == 0xffffffff || offset == 0xffffffff {
-		var loc [20]byte
-		if stop < 20 {
-			return ErrInvalidArchive
+	needsZip64 := count == 65535 || length == 0xffffffff || offset == 0xffffffff
+	var loc [20]byte
+	if stop >= 20 {
+		if _, err := r.ReadAt(loc[:], int64(stop-20)); err != nil {
+			return 0, ErrInvalidArchive
 		}
-		if _, err := r.ReadAt(loc[:], int64(stop-20)); err != nil || string(loc[:4]) != "PK\x06\x07" || order.Uint32(loc[4:]) != 0 || order.Uint32(loc[16:]) != 1 {
-			return ErrInvalidArchive
-		}
+	}
+	hasLocator := string(loc[:4]) == "PK\x06\x07"
+	if needsZip64 != hasLocator {
+		// archive/zip consults the locator only when a legacy field is saturated.
+		return 0, ErrInvalidArchive
+	}
+	if hasLocator {
 		zip64 := order.Uint64(loc[8:])
 		var record [56]byte
-		if zip64 > stop-20 || stop-20-zip64 < 56 {
-			return ErrInvalidArchive
+		// The locator must point to a complete ZIP64 end record that ends
+		// exactly at the locator, including any extensible data.
+		if order.Uint32(loc[4:]) != 0 || order.Uint32(loc[16:]) != 1 ||
+			stop < 20+uint64(len(record)) || zip64 > stop-20-uint64(len(record)) {
+			return 0, ErrInvalidArchive
 		}
-		if _, err := r.ReadAt(record[:], int64(zip64)); err != nil || string(record[:4]) != "PK\x06\x06" || order.Uint32(record[16:]) != 0 || order.Uint32(record[20:]) != 0 || order.Uint64(record[24:]) != order.Uint64(record[32:]) {
-			return ErrInvalidArchive
+		tailStart := size - int64(len(tail))
+		if !uniqueZip64Signature(tail, "PK\x06\x06", int64(zip64)-tailStart) ||
+			!uniqueZip64Signature(tail, "PK\x06\x07", int64(stop-20)-tailStart) {
+			return 0, ErrInvalidArchive
 		}
-		count, length, offset = order.Uint64(record[32:]), order.Uint64(record[40:]), order.Uint64(record[48:])
+		if _, err := r.ReadAt(record[:], int64(zip64)); err != nil || string(record[:4]) != "PK\x06\x06" ||
+			order.Uint64(record[4:]) != stop-20-zip64-12 || order.Uint32(record[16:]) != 0 ||
+			order.Uint32(record[20:]) != 0 || order.Uint64(record[24:]) != order.Uint64(record[32:]) {
+			return 0, ErrInvalidArchive
+		}
+		count64, length64, offset64 := order.Uint64(record[32:]), order.Uint64(record[40:]), order.Uint64(record[48:])
+		if (count != 65535 && count != count64) || (length != 0xffffffff && length != length64) ||
+			(offset != 0xffffffff && offset != offset64) {
+			return 0, ErrInvalidArchive
+		}
+		count, length, offset = count64, length64, offset64
 		stop = zip64
 	}
 	if count > uint64(maxEntries) {
-		return ErrZipBomb
+		return 0, ErrZipBomb
 	}
 	if offset > stop || length != stop-offset {
-		return ErrInvalidArchive
+		return 0, ErrInvalidArchive
 	}
 	var header [46]byte
 	entries := 0
 	for position := offset; position < stop; {
 		if stop-position < 46 {
-			return ErrInvalidArchive
+			return 0, ErrInvalidArchive
 		}
 		if _, err := r.ReadAt(header[:], int64(position)); err != nil || string(header[:4]) != "PK\x01\x02" {
-			return ErrInvalidArchive
+			return 0, ErrInvalidArchive
 		}
 		position += 46 + uint64(order.Uint16(header[28:])) + uint64(order.Uint16(header[30:])) + uint64(order.Uint16(header[32:]))
 		if position > stop {
-			return ErrInvalidArchive
+			return 0, ErrInvalidArchive
 		}
 		entries++
 		if entries > maxEntries {
-			return ErrZipBomb
+			return 0, ErrZipBomb
 		}
 	}
 	if uint64(entries) != count {
-		return ErrInvalidArchive
+		return 0, ErrInvalidArchive
 	}
-	return nil
+	return offset, nil
+}
+
+// A long ZIP comment can put the actual ZIP64 records outside the tail.
+func uniqueZip64Signature(tail []byte, signature string, expected int64) bool {
+	sig := []byte(signature)
+	first := bytes.Index(tail, sig)
+	if expected < 0 {
+		return first == -1
+	}
+	return int64(first) == expected && !bytes.Contains(tail[first+len(sig):], sig)
 }
 
 func (z *guardedZip) open(name string) (io.ReadCloser, error) {
@@ -189,28 +241,44 @@ func (z *guardedZip) open(name string) (io.ReadCloser, error) {
 	if ratio < float64(maxBytes) {
 		maxBytes = min(maxBytes, max(int64(ratio), z.limits.RatioCheckFloorBytes))
 	}
-	var r io.ReadCloser
+	part := &zipPart{archive: z, name: name, maxBytes: maxBytes, checksum: crc32.NewIEEE(),
+		expectedCRC: f.CRC32, expectedSize: f.UncompressedSize64, expectedCompressed: int64(f.CompressedSize64)}
 	switch f.Method {
 	case zip.Store:
-		r = io.NopCloser(raw)
+		part.ReadCloser = io.NopCloser(raw)
 	case zip.Deflate:
-		r = flate.NewReader(raw)
+		part.raw = &countingZipReader{Reader: raw}
+		part.buffer = bufio.NewReaderSize(part.raw, 4096)
+		part.ReadCloser = flate.NewReader(part.buffer)
 	default:
 		return nil, fmt.Errorf("%w: %w", ErrInvalidArchive, zip.ErrAlgorithm)
 	}
-	return &zipPart{ReadCloser: r, archive: z, name: name, maxBytes: maxBytes,
-		checksum: crc32.NewIEEE(), expectedCRC: f.CRC32, expectedSize: f.UncompressedSize64}, nil
+	return part, nil
+}
+
+type countingZipReader struct {
+	io.Reader
+	n int64
+}
+
+func (r *countingZipReader) Read(dst []byte) (int, error) {
+	n, err := r.Reader.Read(dst)
+	r.n += int64(n)
+	return n, err
 }
 
 type zipPart struct {
 	io.ReadCloser
-	archive        *guardedZip
-	name           string
-	size, maxBytes int64
-	checksum       hash.Hash32
-	expectedCRC    uint32
-	expectedSize   uint64
-	err            error
+	archive            *guardedZip
+	name               string
+	size, maxBytes     int64
+	checksum           hash.Hash32
+	expectedCRC        uint32
+	expectedSize       uint64
+	expectedCompressed int64
+	raw                *countingZipReader
+	buffer             *bufio.Reader
+	err                error
 }
 
 func (p *zipPart) Read(dst []byte) (int, error) {
@@ -222,12 +290,28 @@ func (p *zipPart) Read(dst []byte) (int, error) {
 		dst = dst[:int(remaining)+1]
 	}
 	n, err := p.ReadCloser.Read(dst)
+	if int64(n) > remaining {
+		p.err = fmt.Errorf("%w: part %q", ErrZipBomb, p.name)
+		return 0, p.err
+	}
 	p.size += int64(n)
 	z := p.archive
+	if p.raw != nil {
+		// flate uses ReadByte. Exclude prefetched bytes it has not consumed.
+		consumed := p.raw.n - int64(p.buffer.Buffered())
+		if p.size > z.limits.RatioCheckFloorBytes && float64(p.size) > float64(consumed)*z.limits.MaxCompressionRatio {
+			p.err = fmt.Errorf("%w: compression ratio for %q", ErrZipBomb, p.name)
+			return 0, p.err
+		}
+		if errors.Is(err, io.EOF) && consumed != p.expectedCompressed {
+			p.err = fmt.Errorf("%w: compressed size mismatch for %q", ErrInvalidArchive, p.name)
+			return 0, p.err
+		}
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	increase := max(int64(0), p.size-z.sizes[p.name])
-	if p.size > p.maxBytes || increase > z.limits.MaxTotalUncompressedBytes-z.total {
+	if increase > z.limits.MaxTotalUncompressedBytes-z.total {
 		p.err = fmt.Errorf("%w: part %q", ErrZipBomb, p.name)
 		return 0, p.err
 	}

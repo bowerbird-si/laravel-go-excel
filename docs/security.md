@@ -13,19 +13,29 @@ To report a security vulnerability privately, see [`SECURITY.md`](../SECURITY.md
 
 ### Zip-bomb and archive hardening
 
-Before allocating ZIP file metadata, `NewXLSXReader` pre-scans the ZIP central directory and enforces `Limits.MaxArchiveBytes` (50 MiB) and `Limits.MaxZipEntries` (1,000). While streaming any entry, a counting reader tracks actual decompressed bytes and enforces `MaxEntryBytes` (100 MiB), `MaxTotalUncompressedBytes` (250 MiB), and `MaxCompressionRatio` (100x above a 1 MiB floor), without trusting ZIP header sizes alone. Every entry is also verified against its expected size and CRC-32 at EOF.
+Before allocating ZIP file metadata, `NewXLSXReader` and upload format sniffing pre-scan the central directory using the configured `MaxArchiveBytes` (50 MiB) and `MaxZipEntries` (1,000). The scan checks for a unique end record, consistent ZIP64 metadata, and disjoint compressed extents. While reading an entry, the guard checks actual decoded bytes against `MaxEntryBytes` (100 MiB) and `MaxTotalUncompressedBytes` (250 MiB). For DEFLATE, it checks the ratio of decoded bytes to consumed compressed bytes using `MaxCompressionRatio` (100× above the 1 MiB floor). Entries read through EOF are checked against the declared size and CRC-32. DEFLATE entries read through EOF must consume the full declared compressed extent.
 
 Archive paths reject `..` traversal, leading `/` or `\`, NUL bytes, Windows drive prefixes, duplicate case-insensitive entries, and `TargetMode="External"` XML part relationships.
 
 ### XXE and XML resource caps
 
-Every OOXML XML part is decoded with Go's `encoding/xml.Decoder` (`Strict: true`, `Entity: nil`, `AutoClose: nil`). Any `xml.Directive` token (`<!DOCTYPE>`, `<!ENTITY>`) is immediately rejected with `excel.ErrUnsafeXML`. Streaming reads enforce `MaxXMLDepth` (64), `MaxCellBytes` (1 MiB), `MaxSharedStrings` (2,000,000 entries / 64 MiB), `MaxStyles` (65,536 entries), `MaxColumns` (16,384), `MaxRows` (1,048,576), and `MaxSheets` (256). Out-of-range cell coordinates such as `XFE1` or `A1048577` are rejected before allocating padding cells.
+OOXML parts the reader parses pass through guarded XML decoding. The decoder rejects directives such as `<!DOCTYPE>` and `<!ENTITY>` with `excel.ErrUnsafeXML`. The guards cap raw token bytes, nesting depth, and attributes per element. `MaxCellBytes` (1 MiB) also bounds decoded element names, aggregate attributes, text, comments, and processing instructions. Shared strings, styles, rows, columns, and sheets have separate limits.
+
+### Import and export resource use
+
+`MaxCells` (5,000,000) limits logical cells across the workbook, including sparse cell padding and emitted gap rows. Coordinates and the logical-cell budget are checked before padding. `MaxHeaderBytes` (4 MiB) limits normalized headers per sheet, including deduplication suffixes.
+
+Eager imports such as `Import`, `ImportSheets`, and `ImportTransposed` materialize results in memory. `MaxMaterializedBytes` (128 MiB) budgets the estimated collection size across sheets, including map overhead and key and value bytes. Use `ImportLazy` to stream records with memory that stays constant with row count when the consumer discards processed rows. Workbook metadata and XLSX shared strings still occupy memory within their own limits. Callbacks run application code and can allocate additional memory.
+
+XLSX export in inline-string mode streams worksheet rows to private scratch files with a combined `XLSXWriterOptions.MaxScratchBytes` ceiling of 512 MiB by default. Shared-string export (`ShouldUseInlineStrings: false`) additionally retains distinct strings in memory until `Close()`.
+
+For the environment variables `EXCEL_MAX_CELLS`, `EXCEL_MAX_HEADER_BYTES`, `EXCEL_MAX_MATERIALIZED_BYTES`, `EXCEL_MAX_SCRATCH_BYTES`, and `EXCEL_PRESERVE_IMPORTED_FORMULAS`, see [Configuration](configuration.md).
 
 ### Formula injection defense (CWE-1236)
 
 `FastExcel.EscapeFormulas` defaults to `true` (a deliberate security divergence from PHP `rap2hpoutre/fast-excel`):
 
-- **XLSX exports:** string scalars starting with `=` are written as explicit text cells (`inlineStr` or `sharedStrings`), never as live `<f>` formula elements.
+- **XLSX exports:** string scalars starting with `=` are written as explicit text cells (`inlineStr` or `sharedStrings`). Formulas read from XLSX are exported as their cached values by default. Set `XLSXWriterOptions.PreserveImportedFormulas` to re-export live formulas from trusted workbooks.
 - **CSV exports:** string cells whose first character or first non-whitespace character is `=`, `+`, `-`, `@`, `\t`, or `\r` are prefixed with `'`, while numeric cells (such as `-42` or `-3.5`) remain raw numbers.
 
 Call `EscapeFormulas(false)` only for trusted data, or pass explicit `excel.FormulaCell` values for application-authored XLSX formulas.
@@ -38,7 +48,7 @@ The streaming XLSX writer creates private `0700` scratch directories and `0600` 
 
 ### Download header sanitization
 
-`laravelexcel.Download*` strips directory paths, CR/LF, NUL, quotes, and control characters from download filenames, emits an RFC 6266 / RFC 5987 `Content-Disposition: attachment` header with ASCII fallback and UTF-8 `filename*`, sets exact XLSX or CSV `Content-Type` headers, and always sets `X-Content-Type-Options: nosniff`.
+`laravelexcel.Download*` strips directory paths, quotes, and Unicode control and format characters from download filenames, emits an RFC 6266 / RFC 5987 `Content-Disposition: attachment` header with ASCII fallback and UTF-8 `filename*`, sets exact XLSX or CSV `Content-Type` headers, and always sets `X-Content-Type-Options: nosniff`.
 
 ## What your application must still do
 

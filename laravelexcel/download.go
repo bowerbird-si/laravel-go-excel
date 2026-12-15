@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/bowerbird-si/laravel-go-excel"
 	"go.laravel.com/web"
@@ -53,7 +54,7 @@ func DownloadFromWithCallback(fx *excel.FastExcel, filename string, fn any) *web
 func sanitizeDownloadFilename(filename string) string {
 	name := filename[strings.LastIndexAny(filename, "/\\")+1:]
 	name = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || r == '"' {
+		if unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) || r == '"' {
 			return -1
 		}
 		return r

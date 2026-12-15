@@ -58,6 +58,8 @@ func TestPackageEnvironmentAndOverrides(t *testing.T) {
 		"EXCEL_MAX_ARCHIVE_BYTES": "5000000", "EXCEL_MAX_ZIP_ENTRIES": "50",
 		"EXCEL_MAX_ENTRY_BYTES": "1000000", "EXCEL_MAX_TOTAL_UNCOMPRESSED_BYTES": "2000000",
 		"EXCEL_MAX_COMPRESSION_RATIO": "25.5", "EXCEL_RATIO_CHECK_FLOOR_BYTES": "4096",
+		"EXCEL_MAX_CELLS": "1200", "EXCEL_MAX_HEADER_BYTES": "256", "EXCEL_MAX_MATERIALIZED_BYTES": "8192",
+		"EXCEL_MAX_SCRATCH_BYTES": "16384", "EXCEL_PRESERVE_IMPORTED_FORMULAS": "true",
 		"EXCEL_MAX_ROWS": "200", "EXCEL_MAX_COLUMNS": "9", "EXCEL_MAX_SHEETS": "3",
 		"EXCEL_MAX_CELL_BYTES": "4096", "EXCEL_MAX_CSV_RECORD_BYTES": "8192",
 		"EXCEL_MAX_SHARED_STRINGS": "100", "EXCEL_MAX_SHARED_STRINGS_BYTES": "10000",
@@ -75,9 +77,11 @@ func TestPackageEnvironmentAndOverrides(t *testing.T) {
 			want := laravelexcel.Config{
 				EscapeCSVFormulas: &escape, CSVDelimiter: '|', CSVEnclosure: '\'',
 				CSVEncoding: "windows-1252", CSVEOL: "\r\n", TempDir: temp,
+				MaxScratchBytes: 16384, PreserveImportedFormulas: true,
 				Limits: excel.Limits{
 					MaxArchiveBytes: 5000000, MaxZipEntries: 50, MaxEntryBytes: 1000000,
 					MaxTotalUncompressedBytes: 2000000, MaxCompressionRatio: 25.5, RatioCheckFloorBytes: 4096,
+					MaxCells: 1200, MaxHeaderBytes: 256, MaxMaterializedBytes: 8192,
 					MaxRows: 200, MaxColumns: 9, MaxSheets: 3, MaxCellBytes: 4096, MaxCSVRecordBytes: 8192,
 					MaxSharedStrings: 100, MaxSharedStringsBytes: 10000, MaxStyles: 20, MaxXMLDepth: 12,
 				},
@@ -253,7 +257,7 @@ func TestDownloadRoutes(t *testing.T) {
 			return laravelexcel.Download(req.Context(), "../../etc/passwd.csv", rows)
 		})
 		r.Get("/xlsx", func(req *web.Request) *web.Response {
-			return laravelexcel.Download(req.Context(), "bad\r\nX-Injected: 1.xlsx", rows)
+			return laravelexcel.Download(req.Context(), "bad\r\nX-Injected: 1\u202e\u0085\u2066.xlsx", rows)
 		})
 		r.Get("/sheets", func(req *web.Request) *web.Response {
 			return laravelexcel.DownloadFrom(laravelexcel.Data(req.Context(), sheets), "猫.xlsx")

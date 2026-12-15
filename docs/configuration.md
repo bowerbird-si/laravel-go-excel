@@ -16,7 +16,11 @@ Configure application-wide defaults for `laravelexcel` with `EXCEL_*` environmen
 | `EXCEL_CSV_BOM` | `CSVAddBOM` | `true` | Emit UTF-8 BOM on CSV export |
 | `EXCEL_CSV_EOL` | `CSVEOL` | `\n` | `\n` (LF) or `\r\n` (CRLF) |
 | `EXCEL_INLINE_STRINGS` | `UseInlineStrings` | `true` | `false` writes `xl/sharedStrings.xml` |
+| `EXCEL_MAX_SCRATCH_BYTES` | `MaxScratchBytes` | `536870912` (512 MiB) | Serialized worksheet bytes across all scratch files |
+| `EXCEL_PRESERVE_IMPORTED_FORMULAS` | `PreserveImportedFormulas` | `false` | Emit formulas read from XLSX. Enable for trusted workbooks |
 | `EXCEL_TEMP_DIR` | `TempDir` | `""` (OS temp dir) | Must be an existing directory when set |
+
+For the core package, set `excel.XLSXWriterOptions.MaxScratchBytes` and `excel.XLSXWriterOptions.PreserveImportedFormulas` directly. A zero scratch limit uses the default. Inline-string mode is the default and streams worksheet rows to private scratch files. Shared-string mode also holds distinct strings in memory until `Close()`.
 
 ## Resource limits (`excel.Limits`)
 
@@ -32,12 +36,15 @@ Every reader and `FastExcel` import enforces `excel.Limits`. Zero fields fall ba
 | `EXCEL_RATIO_CHECK_FLOOR_BYTES` | `RatioCheckFloorBytes` | `1048576` (1 MiB) | Minimum entry size before ratio check applies |
 | `EXCEL_MAX_ROWS` | `MaxRows` | `1048576` | Maximum physical rows per sheet |
 | `EXCEL_MAX_COLUMNS` | `MaxColumns` | `16384` | Maximum columns per row (Excel `XFD`) |
+| `EXCEL_MAX_CELLS` | `MaxCells` | `5000000` | Logical cells across visited sheets, including sparse padding and emitted gap rows |
+| `EXCEL_MAX_HEADER_BYTES` | `MaxHeaderBytes` | `4194304` (4 MiB) | Normalized header key bytes per sheet, including deduplication suffixes |
+| `EXCEL_MAX_MATERIALIZED_BYTES` | `MaxMaterializedBytes` | `134217728` (128 MiB) | Estimated FastExcel import collection bytes across sheets, or per record for lazy imports |
 | `EXCEL_MAX_SHEETS` | `MaxSheets` | `256` | Maximum worksheets per workbook |
 | `EXCEL_MAX_CELL_BYTES` | `MaxCellBytes` | `1048576` (1 MiB) | Maximum decoded bytes per cell or XML token |
 | `EXCEL_MAX_CSV_RECORD_BYTES` | `MaxCSVRecordBytes` | `4194304` (4 MiB) | Maximum decoded bytes per CSV record |
 | `EXCEL_MAX_SHARED_STRINGS` | `MaxSharedStrings` | `2000000` | Maximum entries in `xl/sharedStrings.xml` |
 | `EXCEL_MAX_SHARED_STRINGS_BYTES` | `MaxSharedStringsBytes` | `67108864` (64 MiB) | Maximum decoded bytes in `xl/sharedStrings.xml` |
-| `EXCEL_MAX_STYLES` | `MaxStyles` | `65536` | Maximum `numFmt` or `cellXfs` entries |
+| `EXCEL_MAX_STYLES` | `MaxStyles` | `65536` | Maximum combined `numFmt` and `cellXfs` entries |
 | `EXCEL_MAX_XML_DEPTH` | `MaxXMLDepth` | `64` | Maximum XML element nesting depth |
 
 ## Sentinel errors
@@ -50,7 +57,7 @@ Match every error with `errors.Is`:
 | `excel.ErrZipBomb` | Archive size, entry count, entry size, total size, or compression ratio exceeded |
 | `excel.ErrUnsafeXML` | XML contained `<!DOCTYPE>` / `<!ENTITY>` or exceeded depth/token limits |
 | `excel.ErrInvalidArchive` | Malformed ZIP, missing OOXML parts, traversal/duplicate path, or external part target |
-| `excel.ErrLimitExceeded` | Row, column, sheet, style, shared-string, or CSV record limit exceeded |
+| `excel.ErrLimitExceeded` | Spreadsheet limit exceeded, including logical cells, header bytes, materialization, and XLSX scratch space |
 | `excel.ErrEncryptedFile` | Password-encrypted OLE2/CFB or encrypted ZIP entry |
 | `excel.ErrInvalidSheetName` | Blank, > 31 runes, forbidden characters, leading/trailing `'`, `"History"`, or duplicate name |
 | `excel.ErrSheetNotFound` | Requested sheet name or index was not found |

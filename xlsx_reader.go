@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -24,6 +25,8 @@ type XLSXReader struct {
 	date1904 bool
 	closer   io.Closer
 	closed   atomic.Bool
+	cellMu   sync.Mutex
+	cells    int
 }
 
 // XLSXSheet exposes OpenSpout-style worksheet metadata and streaming rows.
@@ -32,6 +35,7 @@ type XLSXSheet struct {
 	name, part      string
 	index           int
 	visible, active bool
+	cells           int // Largest prefix charged for this sheet. Protected by reader.cellMu.
 }
 
 // OpenXLSXFile opens a regular file for OpenSpout-style XLSX streaming.
@@ -289,7 +293,10 @@ func (r *XLSXReader) readFormats(part string) error {
 			id, _ := strconv.Atoi(attr(el, "numFmtId"))
 			switch {
 			case section == "numFmts" && el.Name.Local == "numFmt":
-				if len(custom) >= r.options.Limits.MaxStyles {
+				if _, exists := custom[id]; exists {
+					return fmt.Errorf("%w: duplicate numFmtId %d", ErrInvalidArchive, id)
+				}
+				if len(custom)+len(ids) >= r.options.Limits.MaxStyles {
 					return ErrLimitExceeded
 				}
 				format := decodeOOXMLText(attr(el, "formatCode"))
@@ -301,7 +308,7 @@ func (r *XLSXReader) readFormats(part string) error {
 				}
 				custom[id] = format
 			case section == "cellXfs" && el.Name.Local == "xf":
-				if len(ids) >= r.options.Limits.MaxStyles {
+				if len(custom)+len(ids) >= r.options.Limits.MaxStyles {
 					return ErrLimitExceeded
 				}
 				ids = append(ids, id)
@@ -431,7 +438,7 @@ func (s *XLSXSheet) Rows() iter.Seq2[IndexedRow, error] {
 			yield(IndexedRow{}, ErrReaderNotOpened)
 			return
 		}
-		state := worksheetRead{reader: s.reader, yield: yield}
+		state := worksheetRead{reader: s.reader, sheet: s, yield: yield}
 		if err := s.reader.walk(s.part, "worksheet", state.visit); err != nil && !errors.Is(err, errStopReading) {
 			yield(IndexedRow{}, err)
 		}
@@ -439,14 +446,16 @@ func (s *XLSXSheet) Rows() iter.Seq2[IndexedRow, error] {
 }
 
 type worksheetRead struct {
-	reader                                            *XLSXReader
-	yield                                             func(IndexedRow, error) bool
-	inData, inRow, inCell, inInline, rich, hasFormula bool
-	row                                               Row
-	rowIndex, lastIndex, col, textDepth               int
-	textKind, cellType                                string
-	styleIndex                                        int
-	value, formula, inline                            strings.Builder
+	sheet                                                       *XLSXSheet
+	cells                                                       int
+	reader                                                      *XLSXReader
+	yield                                                       func(IndexedRow, error) bool
+	inData, inRow, inCell, inInline, rich, hasFormula, hasValue bool
+	row                                                         Row
+	rowIndex, lastIndex, col, textDepth                         int
+	textKind, cellType                                          string
+	styleIndex                                                  int
+	value, formula, inline                                      strings.Builder
 }
 
 func (w *worksheetRead) visit(tok xml.Token, depth int) error {
@@ -524,7 +533,7 @@ func (w *worksheetRead) start(el xml.StartElement, depth int) error {
 		w.value.Reset()
 		w.formula.Reset()
 		w.inline.Reset()
-		w.hasFormula = false
+		w.hasFormula, w.hasValue = false, false
 	case depth == 5 && w.inCell:
 		switch el.Name.Local {
 		case "v", "f":
@@ -532,6 +541,8 @@ func (w *worksheetRead) start(el xml.StartElement, depth int) error {
 			w.textKind = el.Name.Local
 			if w.textKind == "f" {
 				w.hasFormula = true
+			} else {
+				w.hasValue = true
 			}
 		case "is":
 			w.inInline = true
@@ -547,12 +558,20 @@ func (w *worksheetRead) start(el xml.StartElement, depth int) error {
 
 func (w *worksheetRead) endCell() error {
 	w.inCell = false
-	cell, err := w.decodeCell()
-	if err != nil {
+	if err := w.chargeCells(w.col - len(w.row.Cells)); err != nil {
 		return err
+	}
+	var cell Cell
+	if !w.hasFormula || w.hasValue {
+		var err error
+		cell, err = w.decodeCell()
+		if err != nil {
+			return err
+		}
 	}
 	if w.hasFormula {
 		cell = FormulaCell("="+w.formula.String(), cellValue(cell))
+		cell.imported = true
 	}
 	if w.styleIndex >= 0 && w.styleIndex < len(w.reader.formats) && w.reader.formats[w.styleIndex] != "" {
 		cell.Style = &Style{DateFormat: w.reader.formats[w.styleIndex]}
@@ -567,6 +586,14 @@ func (w *worksheetRead) endCell() error {
 func (w *worksheetRead) endRow() error {
 	w.inRow = false
 	if w.reader.options.ShouldPreserveEmptyRows {
+		// Charge one logical cell for each emitted zero-width row.
+		emptyRows := w.rowIndex - w.lastIndex - 1
+		if len(w.row.Cells) == 0 {
+			emptyRows++
+		}
+		if err := w.chargeCells(emptyRows); err != nil {
+			return err
+		}
 		for i := w.lastIndex + 1; i < w.rowIndex; i++ {
 			if !w.yield(IndexedRow{Index: i}, nil) {
 				return errStopReading
@@ -579,6 +606,24 @@ func (w *worksheetRead) endRow() error {
 			return errStopReading
 		}
 	}
+	return nil
+}
+
+func (w *worksheetRead) chargeCells(n int) error {
+	r := w.reader
+	r.cellMu.Lock()
+	defer r.cellMu.Unlock()
+	if n > r.options.Limits.MaxCells-w.cells {
+		return ErrLimitExceeded
+	}
+	used := w.cells + n
+	increase := max(0, used-w.sheet.cells)
+	if increase > r.options.Limits.MaxCells-r.cells {
+		return ErrLimitExceeded
+	}
+	w.cells = used
+	w.sheet.cells = max(w.sheet.cells, used)
+	r.cells += increase
 	return nil
 }
 

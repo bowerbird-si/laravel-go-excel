@@ -37,26 +37,83 @@ func (r *xmlBudget) Read(p []byte) (int, error) {
 	return 1, nil
 }
 
-type xmlGuard struct {
+const maxXMLAttrs = 256
+
+type rawXMLTokens struct {
 	decoder *xml.Decoder
 	budget  *xmlBudget
+	limits  Limits
+}
+
+func (r *rawXMLTokens) Token() (xml.Token, error) {
+	// Character references can take more bytes than their decoded text.
+	r.budget.left = r.limits.MaxEntryBytes
+	if r.budget.left > 64<<10 && int64(r.limits.MaxCellBytes) <= r.budget.left/6 {
+		r.budget.left = max(int64(64<<10), int64(r.limits.MaxCellBytes)*6)
+	}
+	tok, err := r.decoder.RawToken()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkXMLToken(tok, r.limits.MaxCellBytes); err != nil {
+		return nil, err
+	}
+	return tok, nil
+}
+
+type xmlGuard struct {
+	decoder *xml.Decoder
 	limits  Limits
 	depth   int
 }
 
 func newXMLGuard(r io.Reader, limits Limits) *xmlGuard {
 	budget := &xmlBudget{r: bufio.NewReader(r)}
-	dec := xml.NewDecoder(budget)
-	dec.Strict = true
-	return &xmlGuard{decoder: dec, budget: budget, limits: limits}
+	raw := &rawXMLTokens{decoder: xml.NewDecoder(budget), budget: budget, limits: limits}
+	// Check raw names before the outer decoder resolves namespace prefixes.
+	return &xmlGuard{decoder: xml.NewTokenDecoder(raw), limits: limits}
+}
+
+func checkXMLToken(tok xml.Token, limit int) error {
+	switch t := tok.(type) {
+	case xml.Directive:
+		return fmt.Errorf("%w: XML directive", ErrUnsafeXML)
+	case xml.StartElement:
+		if len(t.Attr) > maxXMLAttrs {
+			return fmt.Errorf("%w: XML attribute count", ErrUnsafeXML)
+		}
+		if len(t.Name.Local) > limit || len(t.Name.Space) > limit-len(t.Name.Local) {
+			return fmt.Errorf("%w: XML element name size", ErrUnsafeXML)
+		}
+		for _, a := range t.Attr {
+			for _, part := range []string{a.Name.Local, a.Name.Space, a.Value} {
+				if len(part) > limit {
+					return fmt.Errorf("%w: XML attribute size", ErrUnsafeXML)
+				}
+				limit -= len(part)
+			}
+		}
+	case xml.EndElement:
+		if len(t.Name.Local) > limit || len(t.Name.Space) > limit-len(t.Name.Local) {
+			return fmt.Errorf("%w: XML element name size", ErrUnsafeXML)
+		}
+	case xml.CharData:
+		if len(t) > limit {
+			return fmt.Errorf("%w: XML text size", ErrUnsafeXML)
+		}
+	case xml.Comment:
+		if len(t) > limit {
+			return fmt.Errorf("%w: XML comment size", ErrUnsafeXML)
+		}
+	case xml.ProcInst:
+		if len(t.Target) > limit || len(t.Inst) > limit-len(t.Target) {
+			return fmt.Errorf("%w: XML processing instruction size", ErrUnsafeXML)
+		}
+	}
+	return nil
 }
 
 func (g *xmlGuard) token() (xml.Token, error) {
-	// Entities increase the raw token length relative to decoded text.
-	g.budget.left = g.limits.MaxEntryBytes
-	if g.budget.left > 4096 && int64(g.limits.MaxCellBytes) <= (g.budget.left-4096)/6 {
-		g.budget.left = int64(g.limits.MaxCellBytes)*6 + 4096
-	}
 	tok, err := g.decoder.Token()
 	if err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, ErrUnsafeXML) || errors.Is(err, ErrZipBomb) || errors.Is(err, ErrInvalidArchive) {
@@ -64,25 +121,17 @@ func (g *xmlGuard) token() (xml.Token, error) {
 		}
 		return nil, fmt.Errorf("%w: %w", ErrUnsafeXML, err)
 	}
-	switch t := tok.(type) {
-	case xml.Directive:
-		return nil, fmt.Errorf("%w: XML directive", ErrUnsafeXML)
+	if err := checkXMLToken(tok, g.limits.MaxCellBytes); err != nil {
+		return nil, err
+	}
+	switch tok.(type) {
 	case xml.StartElement:
 		g.depth++
 		if g.depth > g.limits.MaxXMLDepth {
 			return nil, fmt.Errorf("%w: XML depth", ErrUnsafeXML)
 		}
-		for _, a := range t.Attr {
-			if len(a.Value) > g.limits.MaxCellBytes {
-				return nil, fmt.Errorf("%w: XML attribute size", ErrUnsafeXML)
-			}
-		}
 	case xml.EndElement:
 		g.depth--
-	case xml.CharData:
-		if len(t) > g.limits.MaxCellBytes {
-			return nil, fmt.Errorf("%w: XML text size", ErrUnsafeXML)
-		}
 	}
 	return tok, nil
 }

@@ -668,7 +668,7 @@ func TestFastExcelTransposeAndStreamStop(t *testing.T) {
 	if err := os.WriteFile(filename, []byte("A,B\nx,y\nz,q\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := New().ImportTransposed(filename)
+	rows, err := New().Transpose().Import(filename)
 	want := []Record{{"0": "x", "1": "z"}, {"0": "y", "1": "q"}}
 	if err != nil || !reflect.DeepEqual(rows, want) {
 		t.Fatalf("%#v %v", rows, err)

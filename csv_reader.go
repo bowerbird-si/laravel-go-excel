@@ -23,7 +23,7 @@ type CSVReader struct {
 	r                     *bufio.Reader
 	closer                io.Closer
 	opt                   CSVReaderOptions
-	index                 int
+	index, cells          int
 	closed, reading, done bool
 }
 
@@ -192,9 +192,10 @@ func (r *CSVReader) record() (Row, bool, error) {
 	var state csvState
 	var size int
 	appendCell := func() error {
-		if len(row.Cells) >= r.opt.Limits.MaxColumns {
+		if len(row.Cells) >= r.opt.Limits.MaxColumns || r.cells >= r.opt.Limits.MaxCells {
 			return ErrLimitExceeded
 		}
+		r.cells++
 		row.Cells = append(row.Cells, StringCell(field.String()))
 		field.Reset()
 		return nil
@@ -222,7 +223,11 @@ func (r *CSVReader) record() (Row, bool, error) {
 			}
 			if size == 0 {
 				if r.opt.ShouldPreserveEmptyRows {
-					return Row{Cells: []Cell{EmptyCell()}}, true, nil
+					if err := appendCell(); err != nil {
+						return Row{}, false, err
+					}
+					row.Cells[0] = EmptyCell()
+					return row, true, nil
 				}
 				return Row{}, true, nil
 			}

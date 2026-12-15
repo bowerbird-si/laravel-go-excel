@@ -42,6 +42,23 @@ type Cell struct {
 	Comment *Comment
 	// Hyperlink attaches a link.
 	Hyperlink *Hyperlink
+	imported  bool
+}
+
+// IsImported reports whether the cell is a formula read from an XLSX workbook.
+func (c Cell) IsImported() bool { return c.imported }
+
+func (c Cell) withoutImportedFormula() Cell {
+	if c.Kind != CellFormula || !c.imported {
+		return c
+	}
+	cached := c.ComputedValue
+	// Cached values from the reader are scalars. Keep caller-modified caches inert too.
+	if value, ok := cached.(Cell); ok {
+		cached = textValue(value.Value)
+	}
+	return CellFromValue(cached, WithDetectFormulas(false), WithCellStyle(c.Style),
+		WithCellComment(c.Comment), WithCellHyperlink(c.Hyperlink))
 }
 
 // Row holds OpenSpout-style cells and optional row presentation.

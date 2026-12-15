@@ -88,7 +88,7 @@ func (w *CSVWriter) WriteRow(row Row) error {
 		if i > 0 {
 			w.write(delimiter)
 		}
-		value := textValue(c.Value)
+		value := csvTextValue(c.Value)
 		if w.opt.EscapeFormulas && shouldEscapeCSVCell(c) && formulaPrefix(value) {
 			value = "'" + value
 		}
@@ -119,11 +119,33 @@ func (w *CSVWriter) write(value string) {
 }
 
 func shouldEscapeCSVCell(c Cell) bool {
-	switch c.Kind {
-	case CellNumeric, CellBoolean, CellDateTime, CellDateInterval, CellEmpty:
-		return false
+	switch c.Value.(type) {
+	case nil:
+		return c.Kind != CellEmpty
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return c.Kind != CellNumeric
+	case bool:
+		return c.Kind != CellBoolean
+	case time.Time:
+		return c.Kind != CellDateTime
+	case time.Duration:
+		return c.Kind != CellDateInterval
 	default:
 		return true
+	}
+}
+
+func csvTextValue(value any) string {
+	switch v := value.(type) {
+	case bool:
+		if v {
+			return "1"
+		}
+		return ""
+	case time.Time:
+		return v.Format(time.RFC3339)
+	default:
+		return textValue(value)
 	}
 }
 

@@ -158,11 +158,14 @@ func TestAdapterConformanceUploadSniffing(t *testing.T) {
 func TestAdapterConformanceDownload(t *testing.T) {
 	data, phpXLSX := phpBasicData(t)
 	phpCSV := phpFixture(t, "fastexcel-export.json", "fe-export-basic-csv")
-	// The callback exercises the streamed mapping path with the same PHP rows.
+	// Compare the transformed download with the same projection of the PHP rows.
 	app := newApp(t, laravelexcel.New(), nil, func(r *routing.Router) {
 		r.Get("/xlsx", func(req *web.Request) *web.Response {
-			return laravelexcel.DownloadWithCallback(req.Context(), "report.xlsx", data, func(row excel.OrderedRow) excel.OrderedRow {
-				return row
+			return laravelexcel.DownloadWithCallback(req.Context(), "report.xlsx", data, func(row excel.OrderedRow) (excel.OrderedRow, bool) {
+				if row[0].Value == data[0][0].Value {
+					return nil, false
+				}
+				return excel.OrderedRow{{Name: "result", Value: row[2].Value}}, true
 			})
 		})
 		r.Get("/csv", func(req *web.Request) *web.Response {
@@ -179,7 +182,19 @@ func TestAdapterConformanceDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertPHPJSON(t, encoded, phpXLSX.Rows)
+	var phpRowsXLSX []map[string]json.RawMessage
+	if err := json.Unmarshal(phpXLSX.Rows, &phpRowsXLSX); err != nil {
+		t.Fatal(err)
+	}
+	expected := make([]map[string]json.RawMessage, 0, len(phpRowsXLSX)-1)
+	for _, row := range phpRowsXLSX[1:] {
+		expected = append(expected, map[string]json.RawMessage{"result": row["score"]})
+	}
+	want, err := json.Marshal(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPHPJSON(t, encoded, want)
 
 	csv := app.Get("/api/csv").AssertOK().AssertDownload("report.csv").
 		AssertHeader("Content-Type", "text/csv; charset=utf-8")

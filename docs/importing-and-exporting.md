@@ -33,6 +33,8 @@ Use `ExportWithCallback` or `ExportToWriterWithCallback` to transform or skip ro
 - **Right-to-left and transpose:** `RightToLeft()` sets `rightToLeft="true"` on every XLSX sheet view. `Transpose()` pivots rows and columns (requires buffering the dataset).
 - **CSV options:** `ConfigureCSV(delimiter, enclosure, encoding, bom)` sets delimiter, quote character, import encoding, and export UTF-8 BOM. Use `ConfigureOptions` to adjust `CSVWriter.EOL` (`"\n"` or `"\r\n"`), `XLSXWriter.ShouldUseInlineStrings`, or workbook options.
 
+`ConfigureWriter(fn)` supplies a custom `excel.RowWriter` for exports. The factory receives the active options and selected format. The custom writer owns its destination and FastExcel calls its `Close()`. Return `nil, nil` to use the normal CSV or XLSX writer with the factory’s options.
+
 ## Importing files, streams, and multiple sheets
 
 `Import(path)` detects `.xlsx` and `.csv` by extension, MIME type, or content sniffing (`PK` ZIP archives inspect the `mimetype` entry to distinguish ODS from XLSX; plain text falls back to CSV). ODS returns `excel.ErrUnsupportedFormat`.
@@ -45,7 +47,7 @@ Use `ExportWithCallback` or `ExportToWriterWithCallback` to transform or skip ro
   - `HeaderRow(1).StartRow(102).LimitRows(100)` reads headers from row 1 and imports 100 data rows starting at row 102 (chunked import).
   - `LimitColumns("H")` or `LimitColumns(8)` truncates each row after column 8 (useful when formatting creates trailing empty columns).
   - `OnlyColumns("A", "B", 8)` keeps only the listed columns in the given order and rejects empty lists or duplicate columns with `excel.ErrInvalidColumnRef`. Setting `OnlyColumns` clears `LimitColumns`, and vice versa.
-- **Streaming lazy imports:** `ImportLazy(path)` and `ImportLazyWithCallback(path, fn)` return `iter.Seq2[excel.Record, error]`, yielding rows one at a time and closing the underlying file automatically when iteration ends or breaks early. `Transpose()` with `ImportLazy` yields `excel.ErrTransposeLazyUnsupported`.
+- **Streaming lazy imports:** `ImportLazy(path)` returns `iter.Seq2[excel.Record, error]`. `ImportLazyWithCallback(path, fn)` returns `iter.Seq2[any, error]`. Both yield one result at a time and close the underlying file when iteration ends or breaks early. `Transpose()` with `ImportLazy` yields `excel.ErrTransposeLazyUnsupported`.
 
 ## Error handling
 

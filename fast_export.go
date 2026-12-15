@@ -37,6 +37,7 @@ func (f *FastExcel) ExportWithCallback(path string, fn any) (string, error) {
 	}
 	temporary := out.Name()
 	defer os.Remove(temporary)
+	defer out.Close()
 	err = errors.Join(f.ExportToWriterWithCallback(out, format, fn), out.Close())
 	if err != nil {
 		return "", err
@@ -78,8 +79,10 @@ func (f *FastExcel) PrepareExport(format Format, fn any) (func(io.Writer) error,
 	if err != nil {
 		return nil, err
 	}
-	if err := snapshot.validateExportOptions(format, plan); err != nil {
-		return nil, err
+	if snapshot.writerFactory == nil {
+		if err := snapshot.validateExportOptions(format, plan); err != nil {
+			return nil, err
+		}
 	}
 	for _, sheet := range plan.sheets {
 		if err := validateExportSource(sheet.Data, plan.callback); err != nil {
@@ -138,7 +141,7 @@ func (f *FastExcel) validateExportOptions(format Format, plan exportPlan) error 
 		_, err := csvWriterOptions([]CSVWriterOptions{f.options.CSVWriter})
 		return err
 	}
-	if err := validateXLSXCompression(plan.xlsx.CompressionLevel); err != nil {
+	if err := validateXLSXWriterOptions(plan.xlsx); err != nil {
 		return err
 	}
 	if plan.xlsx.TempDir != "" {
@@ -185,8 +188,19 @@ func (f *FastExcel) exportSheetOptions(options SheetOptions) SheetOptions {
 
 func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) error {
 	sheets, cb := plan.sheets, plan.callback
+	options := f.options
+	options.XLSXWriter = plan.xlsx
+	if f.writerFactory != nil {
+		writer, err := f.writerFactory(&options, format)
+		if err != nil {
+			return err
+		}
+		if writer != nil {
+			return f.writeCustomExport(writer, format, options.XLSXWriter, plan)
+		}
+	}
 	if format == FormatCSV {
-		csv, err := NewCSVWriter(w, f.options.CSVWriter)
+		csv, err := NewCSVWriter(w, options.CSVWriter)
 		if err != nil {
 			return err
 		}
@@ -198,8 +212,7 @@ func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) err
 		}
 		return csv.Close()
 	}
-	options := plan.xlsx
-	xlsx, err := NewXLSXWriter(w, options)
+	xlsx, err := NewXLSXWriter(w, options.XLSXWriter)
 	if err != nil {
 		return err
 	}
@@ -221,7 +234,7 @@ func (f *FastExcel) writeExport(w io.Writer, format Format, plan exportPlan) err
 					tab = current
 					widths = nil
 				}
-				widths = measureRow(widths, row, options.FallbackStyle)
+				widths = measureRow(widths, row, options.XLSXWriter.FallbackStyle)
 			}
 			return nil
 		}
@@ -248,6 +261,25 @@ func withRTL(source *SheetView, enable bool) *SheetView {
 	}
 	view.RightToLeft = enable
 	return &view
+}
+
+func (f *FastExcel) writeCustomExport(writer RowWriter, format Format, options XLSXWriterOptions, plan exportPlan) (err error) {
+	defer func() { err = errors.Join(err, writer.Close()) }()
+	write := writer.WriteRow
+	if format == FormatXLSX && !options.PreserveImportedFormulas {
+		write = func(row Row) error {
+			for i, cell := range row.Cells {
+				row.Cells[i] = cell.withoutImportedFormula()
+			}
+			return writer.WriteRow(row)
+		}
+	}
+	for _, sheet := range plan.sheets {
+		if _, err := f.exportRows(sheet.Data, plan.callback, write); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (f *FastExcel) exportRows(data any, cb rowCallback, write func(Row) error) (int, error) {
@@ -569,7 +601,9 @@ func (f *FastExcel) transposeSource(source iter.Seq2[any, error], cb rowCallback
 		for _, field := range fields {
 			values[field.Name] = field.Value
 		}
-		pivot.add(values, keys)
+		if err := pivot.add(values, keys, nil); err != nil {
+			return nil, err
+		}
 		if len(pivot.columns) > maxExcelRows {
 			return nil, ErrLimitExceeded
 		}

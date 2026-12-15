@@ -35,6 +35,12 @@ type Limits struct {
 	MaxColumns int
 	// MaxRows controls physical rows per sheet.
 	MaxRows int
+	// MaxCells bounds logical cells across a workbook, including sparse padding.
+	MaxCells int
+	// MaxHeaderBytes bounds the bytes in normalized header keys per sheet.
+	MaxHeaderBytes int
+	// MaxMaterializedBytes bounds the estimated size of FastExcel import collections.
+	MaxMaterializedBytes int64
 	// MaxSheets controls worksheets per workbook.
 	MaxSheets int
 }
@@ -56,6 +62,9 @@ func DefaultLimits() Limits {
 		MaxCSVRecordBytes:         4 << 20,
 		MaxColumns:                maxExcelColumns,
 		MaxRows:                   maxExcelRows,
+		MaxCells:                  5_000_000,
+		MaxHeaderBytes:            4 << 20,
+		MaxMaterializedBytes:      128 << 20,
 		MaxSheets:                 256,
 	}
 }
@@ -91,6 +100,12 @@ func (l Limits) Validate() error {
 		return fmt.Errorf("%w: MaxColumns", ErrInvalidOption)
 	case l.MaxRows < 0:
 		return fmt.Errorf("%w: MaxRows", ErrInvalidOption)
+	case l.MaxCells < 0:
+		return fmt.Errorf("%w: MaxCells", ErrInvalidOption)
+	case l.MaxHeaderBytes < 0:
+		return fmt.Errorf("%w: MaxHeaderBytes", ErrInvalidOption)
+	case l.MaxMaterializedBytes < 0:
+		return fmt.Errorf("%w: MaxMaterializedBytes", ErrInvalidOption)
 	case l.MaxSheets < 0:
 		return fmt.Errorf("%w: MaxSheets", ErrInvalidOption)
 	case math.IsNaN(l.MaxCompressionRatio) || math.IsInf(l.MaxCompressionRatio, 0):
@@ -144,6 +159,15 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxRows == 0 {
 		l.MaxRows = d.MaxRows
+	}
+	if l.MaxCells == 0 {
+		l.MaxCells = d.MaxCells
+	}
+	if l.MaxHeaderBytes == 0 {
+		l.MaxHeaderBytes = d.MaxHeaderBytes
+	}
+	if l.MaxMaterializedBytes == 0 {
+		l.MaxMaterializedBytes = d.MaxMaterializedBytes
 	}
 	if l.MaxSheets == 0 {
 		l.MaxSheets = d.MaxSheets

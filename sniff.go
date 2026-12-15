@@ -46,6 +46,12 @@ func extensionFormat(filename string) Format {
 
 // DetectFormatReader identifies a workbook using extension, MIME type, then file content.
 func DetectFormatReader(r io.ReaderAt, size int64, filename, mediaType string) Format {
+	return DetectFormatReaderWithLimits(r, size, filename, mediaType, DefaultLimits())
+}
+
+// DetectFormatReaderWithLimits identifies a workbook and bounds ZIP content inspection with limits.
+// ZIP files that cannot be inspected are classified as XLSX so the reader can report the archive error.
+func DetectFormatReaderWithLimits(r io.ReaderAt, size int64, filename, mediaType string, limits Limits) Format {
 	if format := extensionFormat(filename); format != FormatAuto {
 		return format
 	}
@@ -68,11 +74,15 @@ func DetectFormatReader(r io.ReaderAt, size int64, filename, mediaType string) F
 		return FormatXLSX
 	}
 	if len(data) >= 4 && (bytes.Equal(data[:4], []byte("PK\x03\x04")) || bytes.Equal(data[:4], []byte("PK\x05\x06"))) {
-		if z, err := indexZip(r, size, DefaultLimits()); err == nil && z.files["mimetype"] != nil {
+		if limits.Validate() != nil {
+			return FormatXLSX
+		}
+		if z, err := openGuardedZip(r, size, limits.withDefaults()); err == nil &&
+			z.files["mimetype"] != nil && z.files["mimetype"].UncompressedSize64 <= 128 {
 			if part, err := z.open("mimetype"); err == nil {
-				mimeBytes, readErr := io.ReadAll(io.LimitReader(part, 128))
+				mimeBytes, readErr := io.ReadAll(io.LimitReader(part, 129))
 				part.Close()
-				if readErr == nil && strings.TrimSpace(string(mimeBytes)) == "application/vnd.oasis.opendocument.spreadsheet" {
+				if readErr == nil && len(mimeBytes) <= 128 && strings.TrimSpace(string(mimeBytes)) == "application/vnd.oasis.opendocument.spreadsheet" {
 					return FormatODS
 				}
 			}

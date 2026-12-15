@@ -313,7 +313,9 @@ func TestConformanceXLSXCellTypes(t *testing.T) {
 	want[0].Rows[2].Cells[0] = oracleCell{Type: "string", Value: php.Formula}
 	conformanceWorkbook(t, data, want, XLSXReaderOptions{})
 	var out bytes.Buffer
-	w, err := NewXLSXWriter(&out)
+	opts := DefaultXLSXWriterOptions()
+	opts.PreserveImportedFormulas = true
+	w, err := NewXLSXWriter(&out, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1086,20 +1088,8 @@ func TestConformanceImportTranspose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := positionalOracleRows(rows)
-	// Go represents transposed columns as records in input header order.
-	want := oracleValue[map[string][]any](t, c, "rows")
-	compareOracle(t, "transposed column count", len(got), len(want))
-	for i, header := range []string{"id", "name", "score"} {
-		if i >= len(got) {
-			break
-		}
-		expected, err := json.Marshal(want[header])
-		if err != nil {
-			t.Fatal(err)
-		}
-		compareOracleJSON(t, got[i], expected)
-	}
+	compareOracle(t, "transposed column count", len(rows), 3)
+	compareOracleJSON(t, rows, c["rows"])
 }
 
 // TestConformanceImportCSVSniffing checks custom GBK CSV and extensionless input detection.
@@ -1139,4 +1129,61 @@ func TestConformanceODSDivergence(t *testing.T) {
 	if !errors.Is(err, ErrUnsupportedFormat) {
 		t.Fatalf("ODS import: %v", err)
 	}
+}
+
+// TestConformanceConfigureWriterReplacement checks that the factory supplies
+// the only writer to receive rows and that FastExcel closes it.
+func TestConformanceConfigureWriterReplacement(t *testing.T) {
+	var defaultOutput, customOutput bytes.Buffer
+	c := conformanceExportCase(t, "basic-csv")
+	f := New(orderedInput(t, c)).ConfigureWriter(func(options *Options, format Format) (RowWriter, error) {
+		compareOracle(t, "format", format, FormatCSV)
+		return NewCSVWriter(&customOutput, options.CSVWriter)
+	})
+	if err := f.ExportToWriter(&defaultOutput, FormatCSV); err != nil {
+		t.Fatal(err)
+	}
+	compareOracle(t, "default writer", defaultOutput.Len(), 0)
+	compareOracle(t, "replacement CSV", customOutput.String(), string(oracleValue[[]byte](t, c, "csv_base64")))
+}
+
+// TestConformanceConfigureWriterFallback checks that nil selects the default
+// writer and that the factory's option changes apply to that writer.
+func TestConformanceConfigureWriterFallback(t *testing.T) {
+	f := New([][]any{{"left", "right"}}).WithoutHeaders().
+		ConfigureWriter(func(options *Options, format Format) (RowWriter, error) {
+			compareOracle(t, "format", format, FormatCSV)
+			options.CSVWriter.FieldDelimiter = ';'
+			options.CSVWriter.ShouldAddBOM = false
+			return nil, nil
+		})
+	var out bytes.Buffer
+	write, err := f.PrepareExport(FormatCSV, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := write(&out); err != nil {
+		t.Fatal(err)
+	}
+	compareOracle(t, "fallback CSV", out.String(), "left;right\n")
+}
+
+// TestConformanceCSVScalarSerialization checks OpenSpout boolean and date
+// serialization and the package's minimal quoting of CSV fields.
+func TestConformanceCSVScalarSerialization(t *testing.T) {
+	var out bytes.Buffer
+	w, err := NewCSVWriter(&out, CSVWriterOptions{EOL: "\r\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Date(2026, 12, 15, 11, 12, 13, 0, time.FixedZone("CET", 3600))
+	row := RowFromValues([]any{true, false, when, "has spaces", "a,b", `a"b`, "a\nb", "a\rb"})
+	if err := w.WriteRow(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	compareOracle(t, "typed CSV", out.String(), "1,,2026-12-15T11:12:13+01:00,has spaces,\"a,b\",\"a\"\"b\",\"a\nb\",\"a\rb\"\r\n")
+	compareOracle(t, "date header", toStrings([]any{when}), []string{"2026-12-15 11:12:13"})
 }
