@@ -5,7 +5,7 @@ Install `laravel-go-excel`, export and import an XLSX workbook with the framewor
 ## Prerequisites
 
 - Go 1.27 or newer.
-- Laravel for Go (`go.laravel.com` v0.3.0) when using the `laravelexcel` adapter. The root `excel` package requires only Go's standard library and `golang.org/x/text`.
+- Laravel for Go (`go.laravel.com` v0.4.0) when using the `laravelexcel` adapter. The root `excel` package requires only Go's standard library and `golang.org/x/text`.
 
 ## Install
 
